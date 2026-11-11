@@ -1,0 +1,19 @@
+# 複製成 config.yaml 後依實際環境修改（config.yaml 不會被 commit）
+
+network:
+  listen_port: 5005        # 樹莓派接收 PC 訊息的 UDP port
+  pc_port: 5006            # PC（Unity）接收訊息的 UDP port
+  # PC 的 IP 不用填：樹莓派以收到 HELLO 的來源位址當作 PC 位址
+
+serial:
+  arduino:
+    port: /dev/serial/by-id/TODO     # 用 ls /dev/serial/by-id/ 查詢
+    baudrate: 115200
+  max78000:
+    port: /dev/serial/by-id/TODO
+    baudrate: 115200
+
+game:
+  time_limit_sec: 300      # 倒數時間（秒）
+  max_strikes: 3           # 失誤上限
+  state_interval_ms: 200   # 對 PC 廣播 STATE 的週期

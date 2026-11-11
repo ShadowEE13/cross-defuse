@@ -1,0 +1,80 @@
+# ============================================================
+# Cross Defuse .gitignore
+# 注意：gitignore 不支援行尾註解，註解一定要獨立一行
+# ============================================================
+
+# ---------- Unity（unity/<專案名>/ 底下）----------
+# 參考 github/gitignore 的 Unity.gitignore，路徑改成 /unity/*/ 開頭
+/unity/*/[Ll]ibrary/
+/unity/*/[Tt]emp/
+/unity/*/[Oo]bj/
+/unity/*/[Bb]uild/
+/unity/*/[Bb]uilds/
+/unity/*/[Ll]ogs/
+/unity/*/[Uu]ser[Ss]ettings/
+/unity/*/[Mm]emoryCaptures/
+/unity/*/[Rr]ecordings/
+/unity/*/[Aa]ssets/Plugins/Editor/JetBrains*
+/unity/*/[Aa]ssets/[Ss]treamingAssets/aa.meta
+/unity/*/[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# IDE 自動產生的專案檔（Unity 會重新產生）
+.vs/
+.idea/
+.gradle/
+ExportedObj/
+.consulo/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Unity 當機報告與建置產物
+sysinfo.txt
+*.apk
+*.aab
+*.unitypackage
+*.app
+crashlytics-build.properties
+
+# ---------- Python（rpi-server/）----------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+
+# 實際設定檔（含序列埠、網路設定），只 commit config.example.yaml
+rpi-server/config.yaml
+
+# ---------- Arduino ----------
+arduino/**/build/
+
+# ---------- MAX78000（MSDK / Eclipse）----------
+max78000/**/build/
+# Eclipse workspace 資料夾（不是專案本身）
+.metadata/
+RemoteSystemsTempFiles/
+
+# ---------- 作業系統 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 暫存檔 ----------
+*.bak
+# Office 開啟檔案時的暫存檔，例如 ~$slides.pptx
+~$*

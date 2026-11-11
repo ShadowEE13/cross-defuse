@@ -1,0 +1,23 @@
+# docs/：報告、簡報、影片
+
+| 檔案 | 說明 | 期限 |
+|---|---|---|
+| `proposal.pdf` | 提案報告 | 11/12 |
+| `final-report.pdf` | 定稿報告 | 11/26 |
+| `slides.pdf` | 期末簡報（可另附 `slides.pptx` 原始檔） | 12/14 18:00 |
+| `demo.mp4` | Demo 影片（建議 50 MB 以下） | 12/14 18:00 |
+| `test-log.md` | 整合測試紀錄（選用） | — |
+
+繳交前請逐項確認 [SUBMISSION_CHECKLIST.md](SUBMISSION_CHECKLIST.md)。
+
+## 影片大小
+
+GitHub 超過 50 MiB 的檔案會跳警告，超過 100 MiB 會直接擋下。影片請先壓縮再 commit；壓不下來就放到 GitHub Release 的附件，並在根目錄 README 附上 YouTube 連結。
+
+用 ffmpeg 壓縮的範例：
+
+```bash
+ffmpeg -i demo_raw.mp4 -c:v libx264 -preset veryfast -crf 26 -vf scale=-2:1080 -c:a aac -b:a 128k demo.mp4
+```
+
+檔案還是太大的話，把 `-crf` 調高（例如 28），或把 `1080` 改成 `720`。

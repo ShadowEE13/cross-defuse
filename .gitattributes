@@ -1,0 +1,39 @@
+# 換行字元：repo 內統一存成 LF，checkout 時由 Git 依平台處理
+* text=auto
+
+# 一定要是 LF 的檔案（樹莓派、make 會直接讀取）
+*.py     text eol=lf
+*.sh     text eol=lf
+*.yaml   text eol=lf
+*.yml    text eol=lf
+Makefile text eol=lf
+*.mk     text eol=lf
+
+# Unity YAML 檔（Force Text 序列化）固定用 LF，
+# 避免 Windows 上整份檔案因換行字元不同而被標成已修改。
+# 不要把 *.asset 加進來：LightingData.asset 等檔案即使開了 Force Text 也是二進位。
+*.unity      text eol=lf
+*.prefab     text eol=lf
+*.meta       text eol=lf
+*.mat        text eol=lf
+*.anim       text eol=lf
+*.controller text eol=lf
+
+# 二進位檔：不做換行轉換、不顯示文字 diff
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.psd  binary
+*.fbx  binary
+*.wav  binary
+*.mp3  binary
+*.ogg  binary
+*.mp4  binary
+*.mov  binary
+*.pdf  binary
+*.pptx binary
+*.docx binary
+*.xlsx binary
+*.zip  binary
+*.elf  binary
+*.bin  binary
