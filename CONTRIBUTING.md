@@ -1,0 +1,398 @@
+# Git 協作流程與規範
+
+Cross Defuse 兩人共用的 Git 規則。不確定怎麼做時先查這份文件；查不到就在群組問，不要硬做。
+
+所有指令都在 **Git Bash** 中、`cross-defuse` 資料夾裡執行。`<尖括號>` 的部分要換成實際名稱。
+
+---
+
+## 0. 五條核心規則
+
+1. **不直接在 `main`、`dev` 上 commit。** 所有修改都在自己的分支做，透過 Pull Request（PR）合併。
+2. **開工前先 `pull`，收工前一定 `push`。**
+3. **不 force push（`git push -f`）**，不修改已經 push 出去的歷史。
+4. **共用檔案修改前先在群組講一聲**：`protocol/PROTOCOL.md`、主場景 `Main.unity`、`ProjectSettings/`、`Packages/manifest.json`。
+5. **commit 前先看 `git status`**，確認沒有不該進 repo 的檔案。
+
+### 每天的流程（速查）
+
+```bash
+git switch dev && git pull                 # 1. 取得最新的 dev
+git switch -c feature/<模組>                # 2. 開新分支（已有分支就 git switch feature/<模組>，再 git merge dev --no-edit）
+# ……寫程式……
+git status                                  # 3. 看改了什麼
+git add <檔案>                              # 4. 加入要 commit 的檔案
+git commit -m "feat(<範圍>): <說明>"        # 5. commit（重複 3～5）
+git push -u origin feature/<模組>          # 6. 推上 GitHub（之後只要 git push）
+# 7. GitHub 開 PR：base 選 dev → 對方 review → 合併
+```
+
+---
+
+## 1. 一次性設定（每台電腦做一次）
+
+```bash
+git config --global user.name "<你的名字>"
+git config --global user.email "<GitHub 帳號綁定的 email>"
+git config --global pull.rebase false          # git pull 一律用 merge
+git config --global core.editor "code --wait"  # 用 VS Code 寫 commit 訊息（沒裝 VS Code 就跳過這行）
+```
+
+- email 一定要是 GitHub 帳號綁定的那個，否則 commit 不會算進你的貢獻紀錄。
+- 如果 Git 突然跳進一個看不懂的編輯畫面（vim），輸入 `:wq` 再按 Enter 就能存檔離開。
+
+組員第一次取得專案：
+
+```bash
+git clone https://github.com/ShadowEE13/cross-defuse.git
+cd cross-defuse
+git switch dev
+```
+
+Windows 上 `git add` 時出現「LF will be replaced by CRLF」是正常的警告，忽略即可。
+
+---
+
+## 2. 分支
+
+```
+main          穩定、可執行的版本；只在里程碑時從 dev 合併
+ └ dev        整合分支；平常所有 PR 的目標
+    ├ feature/…   新模組、新功能
+    ├ fix/…       修 bug
+    └ docs/…      只改文件
+```
+
+| 前綴 | 用途 | 範例 |
+|---|---|---|
+| `feature/` | 新模組、新功能 | `feature/vr-wire-cut`、`feature/hw-button` |
+| `fix/` | 修 bug | `fix/rpi-duplicate-strike` |
+| `docs/` | 只改文件 | `docs/git-workflow` |
+
+- 分支名稱全小寫、英文、用 `-` 連接。
+- 端的代號：`vr`、`hw`（Arduino 實體端）、`rpi`、`max`、`unity`、`sync`。
+- 預計的 feature 分支清單見 [README 的分支說明](README.md#分支說明)。
+- **已合併的分支在繳交前不要刪**：README 要說明分支，助教也會看歷史。
+- 同一個模組之後還要改，可以繼續用原本的分支，但開工前要先把最新的 `dev` 合進來（見第 4 節）。
+
+---
+
+## 3. 日常流程
+
+### 3.1 開新分支
+
+```bash
+git switch dev
+git pull
+git switch -c feature/vr-wire-cut
+```
+
+### 3.2 寫程式、commit（重複進行）
+
+```bash
+git status
+git add arduino/
+git commit -m "feat(arduino): 長按按鈕讀取與防彈跳"
+```
+
+- `git add .` 可以用，但前一步一定要看過 `git status`。
+- **完成一個能用一句話說明的小步驟，就 commit 一次。** 不要把一整天的修改塞成一個 commit。
+- Unity 的修改要先存檔：`Ctrl+S` 存場景，File → Save Project 存 prefab 和設定，不然檔案根本還沒寫進硬碟。
+
+### 3.3 Push
+
+```bash
+git push -u origin feature/vr-wire-cut   # 這條分支第一次 push
+git push                                 # 之後
+```
+
+每天收工前至少 push 一次：等於備份，對方也看得到你的進度。
+
+### 3.4 開 Pull Request
+
+開 PR 之前，先照第 4 節把最新的 `dev` 合進自己的分支。有衝突就在自己電腦上解決，不要留到 GitHub 上。
+
+1. GitHub repo 頁面 → **Pull requests** → **New pull request**
+2. **base 選 `dev`**，compare 選你的分支。⚠️ base 預設是 `main`，一定要改。
+3. 標題用 commit 格式，例如 `feat(vr): 剪線模組`
+4. 填寫自動出現的 PR 模板（做了什麼、怎麼測試、協定有沒有變動）
+5. 右側 **Reviewers** 選對方
+6. **Create pull request**，並在群組通知對方
+
+### 3.5 Review（由對方進行）
+
+到 PR 的 **Files changed** 頁面看修改內容，然後送出 review：
+
+| 選項 | 意思 |
+|---|---|
+| Approve | 沒問題，可以合併 |
+| Comment | 有建議，但不擋合併 |
+| Request changes | 要改完才能合併 |
+
+- 收到 review 請求後 **24 小時內回應**。
+- 看不懂就留言問。review 的目的是讓兩個人都知道對方改了什麼，不是挑錯。
+
+### 3.6 合併
+
+- 對方 Approve 後，由**開 PR 的人**按 **Merge pull request** → 選 **Create a merge commit** → **Confirm merge**。
+- 合併後 GitHub 會出現 **Delete branch** 按鈕，**不要按**。
+- 對方超過 24 小時沒回應，而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
+
+### 3.7 合併後
+
+```bash
+git switch dev
+git pull
+```
+
+---
+
+## 4. 讓自己的分支跟上 dev
+
+對方的 PR 合併進 `dev` 之後，如果你要用到對方的程式、PROTOCOL.md 有變動，或是你準備開 PR，就要先更新自己的分支：
+
+```bash
+git switch dev
+git pull
+git switch feature/vr-wire-cut
+git merge dev --no-edit
+git push
+```
+
+**用 `merge`，不要用 `rebase`。** rebase 會改寫歷史，之後必須 force push。
+
+---
+
+## 5. Commit 訊息規範
+
+```
+<類型>(<範圍>): <說明>
+```
+
+| 類型 | 用途 |
+|---|---|
+| `feat` | 新功能 |
+| `fix` | 修 bug |
+| `docs` | 文件 |
+| `refactor` | 重構（功能不變） |
+| `test` | 測試程式、測試紀錄 |
+| `chore` | 雜項：設定檔、`.gitignore`、套件 |
+
+| 範圍 | 對應資料夾 |
+|---|---|
+| `vr` | `unity/` |
+| `rpi` | `rpi-server/` |
+| `arduino` | `arduino/` |
+| `max` | `max78000/` |
+| `protocol` | `protocol/PROTOCOL.md` |
+| `hw` | `hardware/` |
+| `docs` | `docs/`、`manuals/`、README |
+
+| ✅ 好的 | ❌ 不好的 |
+|---|---|
+| `feat(vr): 剪線模組依序號判斷正確的線` | `update` |
+| `fix(rpi): 重複收到 FAIL 時不再重複計算失誤` | `修改` |
+| `docs(protocol): 新增 MAZE_DOT 指令` | `final2` |
+
+- 說明寫「做了什麼」，中英文都可以，結尾不加句號。
+- 一個 commit 只做一件事。同時改了兩件不相關的事，就分兩次 `git add` + `git commit`。
+
+---
+
+## 6. 什麼可以 commit
+
+| ✅ 要 commit | ❌ 不要 commit |
+|---|---|
+| 原始碼 | `Library/`、`Temp/`、`Logs/`、`UserSettings/`（已被 `.gitignore` 排除） |
+| Unity 的 `.meta` 檔（一定要跟對應的檔案一起） | `rpi-server/config.yaml`（含序列埠與網路設定） |
+| `Packages/manifest.json`、`ProjectSettings/` | MSDK 本體、Arduino library 本體 |
+| `config.example.yaml` | 原始錄影檔、任何超過 50 MB 的檔案 |
+| 壓縮過的 demo 影片（< 50 MB）、簡報與手冊 PDF | `~$` 開頭的 Office 暫存檔 |
+
+`git status` 出現意料之外的東西（例如 `Library/`、大量不認識的檔案）時，**先停手，在群組問**。
+
+---
+
+## 7. Unity 協作規則
+
+- **主場景 `Assets/_Project/Scenes/Main.unity` 只由 VR 端負責人修改。** 場景檔衝突幾乎無法手動合併。
+- 每個模組做成獨立的 prefab，放在 `Assets/_Project/Prefabs/Modules/`，再交給場景負責人放進主場景。
+- 測試自己的東西用個人測試場景：`Assets/_Project/Scenes/Test_<名字>.unity`。
+- **搬移、改名檔案要在 Unity 的 Project 視窗裡做**，不要在檔案總管裡做，否則 `.meta` 會對不上，引用會斷掉。
+- 安裝套件、改 Project Settings 之前，先在群組說一聲。
+- 兩人使用同一個 Unity 版本（見 README「軟體環境」）。
+
+---
+
+## 8. 共用檔案的修改流程
+
+共用檔案：`protocol/PROTOCOL.md`、`Main.unity`、`ProjectSettings/`、`Packages/manifest.json`、根目錄 `README.md`。
+
+1. 先在群組說「我要改 X」。
+2. 在自己的分支修改。**PROTOCOL.md 的變動要和對應的程式放在同一個 PR。**
+3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則。
+4. 合併後，對方把 `dev` 合進自己的分支（第 4 節），並更新自己那一端的程式。
+
+---
+
+## 9. 遇到衝突（merge conflict）
+
+`git merge dev` 或 `git pull` 時看到：
+
+```
+CONFLICT (content): Merge conflict in <檔案>
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+先執行 `git status`，標示 `both modified` 的就是衝突的檔案。
+
+### 文字檔（`.cs`、`.py`、`.ino`、`.md` …）
+
+用 VS Code 開啟衝突的檔案，會看到：
+
+```
+<<<<<<< HEAD
+你分支上的版本
+=======
+dev 上的版本
+>>>>>>> dev
+```
+
+留下正確的內容，刪掉 `<<<<<<<`、`=======`、`>>>>>>>` 三行標記。VS Code 上方有 Accept Current / Accept Incoming / Accept Both 按鈕可以用。改完後：
+
+```bash
+git add <檔案>
+git commit --no-edit
+git push
+```
+
+### Unity 場景、prefab
+
+**不要手動合併。** 選一邊的版本，再到 Unity 裡把另一邊的修改重做一次：
+
+```bash
+git checkout --theirs -- <檔案>   # 採用 dev 的版本
+# 或
+git checkout --ours -- <檔案>     # 採用你自己分支的版本
+git add <檔案>
+git commit --no-edit
+```
+
+在自己的 feature 分支上執行 `git merge dev` 時，`--ours` 是自己的分支、`--theirs` 是 `dev`。
+
+### 搞不定的時候
+
+```bash
+git merge --abort
+```
+
+這會回到合併前的狀態，什麼都不會遺失。然後找對方一起看。
+
+---
+
+## 10. 救命指令
+
+| 狀況 | 怎麼做 |
+|---|---|
+| 某個檔案改壞了，想回到上次 commit 的樣子 | `git restore <檔案>`（⚠️ 修改會直接消失，無法復原） |
+| `git add` 加錯檔案（還沒 commit） | `git restore --staged <檔案>` |
+| commit 訊息打錯（還沒 push） | `git commit --amend -m "<新訊息>"` |
+| commit 漏了檔案（還沒 push） | `git add <檔案>`，再 `git commit --amend --no-edit` |
+| 在錯的分支上寫了程式（還沒 commit），要搬到**新**分支 | `git switch -c <新分支>`，未 commit 的修改會一起帶過去 |
+| 在錯的分支上寫了程式（還沒 commit），要搬到**已存在的**分支 | `git stash` → `git switch <正確分支>` → `git stash pop` |
+| 不小心直接 commit 在 `dev` 上（還沒 push） | 見下方 |
+| commit 了大檔案或密碼（還沒 push） | `git reset --soft HEAD~1`，把檔案移出或加進 `.gitignore`，再重新 commit |
+| 已經 push 的 commit 有問題 | 直接再做一個修正的 commit。**不要**改歷史 |
+| 已經 push 了密碼或大檔案 | 先停手，在群組討論；密碼直接換掉 |
+| `git push` 被拒絕（rejected） | 先 `git pull`，再 `git push` |
+| 合併到一半想放棄 | `git merge --abort` |
+| 想看分支和歷史 | `git log --oneline --graph --all` |
+
+**不小心直接 commit 在 `dev` 上（還沒 push）：**
+
+```bash
+git branch feature/<新分支名>     # 先把這些 commit 存到新分支
+git reset --keep origin/dev       # dev 退回 GitHub 上的狀態
+git switch feature/<新分支名>     # 到新分支繼續工作
+```
+
+---
+
+## 11. 里程碑與版本標籤
+
+| 標籤 | 日期 | 條件 |
+|---|---|---|
+| `v0.1` | 11/26 | Repo 結構、通訊協定草稿、定稿報告 |
+| `v0.5` | 12/6 | 兩端各 3 個模組完成 |
+| `v0.9` | 12/13 | 整合測試完成、demo 影片 |
+| `v1.0-submission` | 12/14 18:00 前 | 繳交版本 |
+
+到達里程碑時，把 `dev` 合併進 `main`：
+
+1. GitHub 開 PR：**base 選 `main`**，compare 選 `dev`，標題寫 `release: v0.5`。
+2. 兩人各自 `git pull` 並實際跑一次系統，**兩人都 Approve 才合併**。
+3. 合併後打標籤：
+
+   ```bash
+   git switch main
+   git pull
+   git tag -a v0.5 -m "兩端各 3 個模組完成"
+   git push origin v0.5
+   ```
+
+4. 回到 `dev` 繼續開發：`git switch dev`。
+
+---
+
+## 12. 繳交與截止
+
+- 繳交前照 [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) 逐項檢查。
+- **12/14（一）18:00 之後不再 push 到 `main`，也不移動 `v1.0-submission` 標籤。**
+- 之後想繼續開發（例如當作品集），另開分支，例如 `post-submission`。
+
+---
+
+## 13. 第一次練習：用這份文件走一次流程
+
+**repo 擁有者：**
+
+```bash
+git switch dev
+git pull
+git switch -c docs/git-workflow
+# 把 CONTRIBUTING.md 放到 repo 根目錄
+git status
+git add CONTRIBUTING.md
+git commit -m "docs: 新增 Git 協作流程與規範"
+git push -u origin docs/git-workflow
+```
+
+然後到 GitHub 開 PR（**base: `dev`**），Reviewers 選組員。
+
+**組員：** 讀完這份文件，到 PR 的 Files changed 頁面 Approve。有不同意的規則就直接留言，討論後修改。
+
+**repo 擁有者：** Merge pull request → Create a merge commit → Confirm merge（不要按 Delete branch）。
+
+**組員接著練習一次：**
+
+```bash
+git switch dev
+git pull
+git switch -c docs/member-info
+# 在 README.md「成員分工」填上自己的姓名、學號
+git add README.md
+git commit -m "docs: 補上成員資料"
+git push -u origin docs/member-info
+```
+
+開 PR（base: `dev`），由 repo 擁有者 review 並合併。
+
+兩個人都完成之後，最後都執行：
+
+```bash
+git switch dev
+git pull
+git log --oneline --graph --all
+```
+
+應該會看到兩條分支合併回 `dev` 的線，而且兩個人都有 commit 紀錄。
