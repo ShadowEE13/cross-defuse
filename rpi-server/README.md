@@ -27,6 +27,8 @@ Raspberry Pi OS Bookworm 之後不允許直接用 pip 把套件裝進系統 Pyth
 
 `config.yaml` 存放序列埠與網路設定，**不會被 commit**（已列在 `.gitignore`）。新增設定項目時，記得同步更新 `config.example.yaml`。
 
+選做模組（語音迷宮、摩斯閃光）的開關在 `features`：沒做完或不穩定就設成 `false`，樹莓派會用 `MODULES` 指令通知各端這局不啟用它（見 [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) 第 3 節）。
+
 查詢序列埠：
 
 ```bash
