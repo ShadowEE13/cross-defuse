@@ -1,6 +1,6 @@
 # 通訊協定 PROTOCOL
 
-> **狀態：草稿 v0.1（2026-11-11）**
+> **狀態：草稿 v0.2（2026-11-12）**
 > 新增或修改任何指令時，請在**同一個 commit** 更新這份文件，並在 PR 勾選「協定有變動」。
 
 ## 1. 連線總覽
@@ -9,7 +9,7 @@
 |---|---|---|
 | PC（Unity）⇄ 樹莓派 | Wi-Fi UDP | 樹莓派接收 port `5005`；PC 接收 port `5006` |
 | 樹莓派 ⇄ Arduino | USB Serial | 115200 baud，8N1 |
-| 樹莓派 ⇄ MAX78000 | USB Serial | 115200 baud，8N1 |
+| 樹莓派 ⇄ MAX78000（選做） | USB Serial | 115200 baud，8N1 |
 
 **樹莓派是唯一的狀態來源。** 倒數時間、失誤次數、每局隨機屬性、哪些模組已解除，都由樹莓派決定。Unity 和 Arduino 只負責顯示狀態、回報事件，不自己計算。
 
@@ -29,17 +29,25 @@
 
 ## 3. 模組代號
 
-| 代號 | 模組 | 所在端 | 由誰判定解除 |
-|---|---|---|---|
-| `WIRE` | 剪線 | VR | Unity |
-| `KEYPAD` | 符號鍵盤 | VR | Unity |
-| `MORSE` | 摩斯閃光 | VR | Unity |
-| `BUTTON` | 長按按鈕 | 實體 | Arduino |
-| `DIST` | 距離鎖 | 實體 | Arduino |
-| `MAZE` | 語音迷宮 | 實體 | 樹莓派 |
-| `SYNC` | 雙人同步鎖 | 連動 | 樹莓派 |
+| 代號 | 模組 | 所在端 | 階段 | 由誰判定解除 |
+|---|---|---|---|---|
+| `WIRE` | 剪線 | VR | 核心 | Unity |
+| `KEYPAD` | 符號鍵盤 | VR | 核心 | Unity |
+| `MORSE` | 摩斯閃光 | VR | 選做 | Unity |
+| `BUTTON` | 長按按鈕 | 實體 | 核心 | Arduino |
+| `DIST` | 距離鎖 | 實體 | 核心 | Arduino |
+| `MAZE` | 語音迷宮 | 實體 | 選做 | 樹莓派 |
+| `SYNC` | 雙人同步鎖 | 連動 | 核心 | 樹莓派 |
 
-`STATE` 指令中的 `solved_mask` 依上表順序對應 bit 0～6（`WIRE` = bit 0，`SYNC` = bit 6）。例如 `9` = bit 0 + bit 3 = `WIRE` 和 `BUTTON` 已解除。
+`STATE` 指令中的 `solved_mask`，以及 `MODULES` 指令中的 `enabled_mask`，都依上表順序對應 bit 0～6（`WIRE` = bit 0，`SYNC` = bit 6）。例如 `9` = bit 0 + bit 3 = `WIRE` 和 `BUTTON`。
+
+### 選做模組的開關
+
+選做模組（`MORSE`、`MAZE`）在 `rpi-server/config.yaml` 的 `features` 開關。每局開始前，樹莓派用 `MODULES` 告訴各端這局啟用哪些模組（見 4.2）：
+
+- 沒啟用的模組：樹莓派不送它的 `CFG`；Unity 和 Arduino 收到 `MODULES` 後把它隱藏或關閉。
+- 勝利條件：`solved_mask` 包含 `enabled_mask` 的所有 bit。
+- 只啟用核心 5 個模組時，`enabled_mask` = 1 + 2 + 8 + 16 + 64 = `91`；全部啟用時是 `127`。
 
 ## 4. 指令表
 
@@ -58,7 +66,8 @@
 
 | 指令 | 方向 | 參數 | 範例 | 說明 |
 |---|---|---|---|---|
-| `CFG` | RPi → PC / Arduino | `<模組>,<參數...>` | `CFG,WIRE,R,B,Y,W` | 每局開始前送出這局的隨機屬性，參數格式依模組定義（TODO） |
+| `MODULES` | RPi → PC / Arduino | `<enabled_mask>` | `MODULES,91` | 每局開始前送出這局啟用的模組（見第 3 節） |
+| `CFG` | RPi → PC / Arduino | `<模組>,<參數...>` | `CFG,WIRE,R,B,Y,W` | 每局開始前送出這局的隨機屬性，參數格式依模組定義（TODO）；沒啟用的模組不送 |
 | `GAME_START` | RPi → PC / Arduino | `<秒數>` | `GAME_START,300` | 開始倒數 |
 | `STATE` | RPi → PC / Arduino | `<剩餘秒數>,<失誤數>,<solved_mask>` | `STATE,287,1,9` | 週期性廣播完整狀態：PC 每 200 ms、Arduino 每 1 s |
 | `STRIKE` | RPi → Arduino | `<失誤數>` | `STRIKE,2` | 即時通知失誤，蜂鳴器響 |
@@ -81,14 +90,15 @@
 - 樹莓派**依來源分開**記錄已處理過的 `seq`；重複收到時只回 `ACK`，不重複計算（否則一次失誤可能被算成兩次）。
 - Arduino 走 USB Serial 不會掉包，但為了格式一致，一樣帶 `seq`。
 
-### 4.4 語音迷宮
+### 4.4 語音迷宮（選做）
 
 | 指令 | 方向 | 參數 | 範例 | 說明 |
 |---|---|---|---|---|
-| `KW` | MAX78000 → RPi | `<方向>,<信心值>` | `KW,UP,92` | 辨識結果，方向為 `UP` / `DOWN` / `LEFT` / `RIGHT`，信心值 0–100 |
+| `DIR` | Arduino → RPi | `<方向>` | `DIR,UP` | 按鈕版的方向輸入：Arduino 上 4 顆方向按鈕被按下時送出 |
+| `KW` | MAX78000 → RPi | `<方向>,<信心值>` | `KW,UP,92` | 語音版的方向輸入：辨識結果，信心值 0–100 |
 | `MAZE_DOT` | RPi → Arduino | `<x>,<y>` | `MAZE_DOT,3,5` | 更新 8×8 矩陣上的光點位置（座標 0–7） |
 
-迷宮地圖和移動判斷由樹莓派處理。信心值低於門檻（TODO）的辨識結果直接忽略。
+方向一律是 `UP` / `DOWN` / `LEFT` / `RIGHT`。樹莓派把 `DIR` 和信心值達門檻（TODO）的 `KW` 當成同一種「方向輸入」，迷宮地圖和移動判斷只看方向、不管來源。要用哪一種輸入由 `config.yaml` 的 `features.maze_input` 決定（`buttons` 或 `voice`），另一種來源的訊息直接忽略。這樣先做好按鈕版，之後接上 MAX78000 時，迷宮邏輯不用改。
 
 ### 4.5 雙人同步鎖
 
@@ -111,6 +121,8 @@ sequenceDiagram
     RPi->>PC: ACK,HELLO
     RPi->>ARD: HELLO
     ARD->>RPi: ACK,HELLO
+    RPi->>PC: MODULES,127
+    RPi->>ARD: MODULES,127
     RPi->>PC: CFG,WIRE,R,B,Y,W
     RPi->>ARD: CFG,BUTTON,...
     RPi->>PC: GAME_START,300
@@ -133,9 +145,11 @@ sequenceDiagram
 - [ ] 語音辨識信心值門檻
 - [ ] 8×8 矩陣上終點、標記的顯示方式
 - [ ] Unity 端如何設定樹莓派 IP（Inspector 欄位或設定檔）
+- [ ] 按鈕版迷宮 4 顆方向按鈕的 Arduino 接腳
 
 ## 變更紀錄
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v0.2 | 2026-11-12 | 標出核心／選做模組；新增 `MODULES`（選做模組開關）與 `DIR`（按鈕版迷宮方向輸入） |
 | v0.1 | 2026-11-11 | 初稿 |

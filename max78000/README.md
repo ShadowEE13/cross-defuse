@@ -1,6 +1,8 @@
-# max78000/：語音迷宮（關鍵字辨識）
+# max78000/：語音迷宮（關鍵字辨識，選做）
 
 MAX78000 執行 KWS20 關鍵字辨識。辨識到 up / down / left / right 時，透過 USB Serial 傳給樹莓派（格式見 [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) 的 `KW` 指令）。
+
+這是選做功能，12/3 判斷點通過後才開始做。迷宮會先用 Arduino 上的 4 顆方向按鈕完成（`DIR` 指令）；MAX78000 做好之後，把 `rpi-server/config.yaml` 的 `features.maze_input` 從 `buttons` 改成 `voice` 即可切換，迷宮邏輯不用改。
 
 ## 環境
 

@@ -9,9 +9,14 @@ serial:
   arduino:
     port: /dev/serial/by-id/TODO     # 用 ls /dev/serial/by-id/ 查詢
     baudrate: 115200
-  max78000:
+  max78000:                          # 選做：features.maze_input 為 voice 時才會開啟
     port: /dev/serial/by-id/TODO
     baudrate: 115200
+
+features:                  # 選做模組開關：沒做完或不穩定就設 false，其他模組照常運作
+  maze: false              # 語音迷宮（MAZE）
+  maze_input: buttons      # 迷宮方向輸入：buttons（Arduino 4 顆按鈕，DIR）或 voice（MAX78000，KW）
+  morse: false             # 摩斯閃光（MORSE）
 
 game:
   time_limit_sec: 300      # 倒數時間（秒）

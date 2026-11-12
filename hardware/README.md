@@ -6,12 +6,13 @@
 |---|---|---|---|---|
 | Arduino | TODO | 1 | 實體炸彈主控 | TODO |
 | Raspberry Pi | TODO | 1 | 遊戲伺服器 | TODO |
-| MAX78000 開發板 | TODO | 1 | 語音辨識 | TODO |
+| MAX78000 開發板 | TODO | 1 | 語音辨識（選做） | TODO |
 | Meta Quest 3S | — | 1 | VR 頭盔 | TODO |
 | 按鈕 | TODO | 1 | 長按按鈕模組 | TODO |
 | RGB LED | TODO（共陰／共陽） | 1 | 長按按鈕模組 | TODO |
 | 超音波感測器 | HC-SR04 | 1 | 距離鎖 | TODO |
-| 8×8 LED 矩陣 | TODO（例如 MAX7219 模組） | 1 | 語音迷宮顯示 | TODO |
+| 8×8 LED 矩陣 | TODO（例如 MAX7219 模組） | 1 | 語音迷宮顯示（選做） | TODO |
+| 方向按鈕 | TODO | 4 | 按鈕版語音迷宮（選做） | TODO |
 | 七段顯示器 | TM1637（4 位數） | 1 | 倒數計時 | TODO |
 | 蜂鳴器 | TODO（主動式／被動式） | 1 | 失誤提示 | TODO |
 | 伺服馬達 | SG90 | 1 | 同步鎖指針 | TODO |
