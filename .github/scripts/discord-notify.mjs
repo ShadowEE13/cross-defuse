@@ -205,17 +205,18 @@ async function onPullRequest() {
     let content = `📬 ${mention(author)} ${action === 'reopened' ? '重新開啟了' : '開了'} PR #${pr.number}`;
     if (targets.length) content += `，${mentionAll(targets)} 請 review`;
     if (!reviewers.length) content += '\n（還沒指定 reviewer，記得在 PR 右側的 Reviewers 選人）';
+    // 已指定的 reviewer 由 review_requested 事件 @，這裡只顯示名字，避免同一個人被 @ 兩次
+    const ping = reviewers.length ? [] : targets;
     if (pr.base.ref === 'main' && pr.head.ref !== 'dev') {
       content += '\n⚠️ 這個 PR 的 base 是 `main`，一般 PR 應該選 `dev`';
     }
-    await send('pr', content, makeEmbed({ title, url: pr.html_url, description: stats, color: COLORS.open }), targets);
+    await send('pr', content, makeEmbed({ title, url: pr.html_url, description: stats, color: COLORS.open }), ping);
     return;
   }
 
   if (action === 'review_requested') {
     if (pr.draft) return;
-    // 開 PR 時就選好 reviewer 會同時觸發 opened 和 review_requested，2 分鐘內的略過以免重複
-    if (hoursSince(pr.created_at) < 2 / 60) return;
+    // 不論何時指定 reviewer 都要通知（開 PR 後立刻補指定也不能漏）
     const reviewer = EVENT.requested_reviewer?.login;
     if (!reviewer) return;
     await send('pr', `👀 ${mention(reviewer)}，${mention(sender.login)} 請你 review PR #${pr.number}`,
@@ -304,11 +305,22 @@ async function onSchedule() {
       lines.push(`⏰ ${prLink}：已等待 review ${Math.floor(waited)} 小時 → ${mentionAll(targets) || '（還沒指定 reviewer）'}`);
       ping.push(...targets);
     } else {
-      const last = reviews[reviews.length - 1];
-      const since = hoursSince(last.submitted_at);
-      if (last.state === 'APPROVED' && since >= REMIND_AFTER_HOURS) {
-        lines.push(`✅ ${prLink}：Approve 後已經 ${Math.floor(since)} 小時還沒合併 → ${mention(author)}`);
-        ping.push(author);
+      // 每位 reviewer 的有效狀態 = 他最後一次「不是純留言」的 review。
+      // 純留言（COMMENTED）不會蓋掉先前的 Approve 或要求修改；DISMISSED 會讓先前的狀態失效。
+      const effective = new Map();
+      for (const r of reviews) {
+        if (r.state === 'COMMENTED') continue;
+        effective.set(r.user.login.toLowerCase(), r);
+      }
+      const states = [...effective.values()];
+      const approvals = states.filter((r) => r.state === 'APPROVED');
+      const blocked = states.some((r) => r.state === 'CHANGES_REQUESTED');
+      if (approvals.length && !blocked) {
+        const since = Math.min(...approvals.map((r) => hoursSince(r.submitted_at)));
+        if (since >= REMIND_AFTER_HOURS) {
+          lines.push(`✅ ${prLink}：Approve 後已經 ${Math.floor(since)} 小時還沒合併 → ${mention(author)}`);
+          ping.push(author);
+        }
       }
     }
   }
