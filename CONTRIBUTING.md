@@ -51,6 +51,11 @@ git switch dev
 
 Windows 上 `git add` 時出現「LF will be replaced by CRLF」是正常的警告，忽略即可。
 
+Discord 的通知設定（詳見第 13 節）：
+
+- `#github-pr`：通知設定改成「**所有訊息**」
+- `#github-commits`：通知設定改成「**只有 @提及**」
+
 ---
 
 ## 2. 分支
@@ -113,11 +118,11 @@ git push                                 # 之後
 開 PR 之前，先照第 4 節把最新的 `dev` 合進自己的分支。有衝突就在自己電腦上解決，不要留到 GitHub 上。
 
 1. GitHub repo 頁面 → **Pull requests** → **New pull request**
-2. **base 選 `dev`**，compare 選你的分支。⚠️ base 預設是 `main`，一定要改。
+2. **base 選 `dev`**，compare 選你的分支。開發期間 repo 的預設分支是 `dev`，base 通常已經選好，但還是要看一眼。
 3. 標題用 commit 格式，例如 `feat(vr): 剪線模組`
 4. 填寫自動出現的 PR 模板（做了什麼、怎麼測試、協定有沒有變動）
 5. 右側 **Reviewers** 選對方
-6. **Create pull request**，並在群組通知對方
+6. **Create pull request**。Discord 的 `#github-pr` 會自動 @ reviewer，不用另外通知。
 
 ### 3.5 Review（由對方進行）
 
@@ -129,7 +134,7 @@ git push                                 # 之後
 | Comment | 有建議，但不擋合併 |
 | Request changes | 要改完才能合併 |
 
-- 收到 review 請求後 **24 小時內回應**。
+- 收到 review 請求後 **24 小時內回應**。超過 24 小時沒人 review 的 PR，每天 21:00 會在 `#github-pr` 被提醒。
 - 看不懂就留言問。review 的目的是讓兩個人都知道對方改了什麼，不是挑錯。
 
 ### 3.6 合併
@@ -347,12 +352,43 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 ## 12. 繳交與截止
 
 - 繳交前照 [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) 逐項檢查。
+- 繳交前把 repo 的預設分支改回 `main`：Settings → General → Default branch。
 - **12/14（一）18:00 之後不再 push 到 `main`，也不移動 `v1.0-submission` 標籤。**
 - 之後想繼續開發（例如當作品集），另開分支，例如 `post-submission`。
 
 ---
 
-## 13. 第一次練習：用這份文件走一次流程
+## 13. Discord 通知
+
+GitHub 上的動態會由 `.github/workflows/discord-notify.yml` 自動發到 Discord。只有需要處理的人會被 @，自己做的動作不會通知自己。
+
+| 頻道 | 會收到什麼 | 通知設定 |
+|---|---|---|
+| `#github-pr` | 開 PR（@ reviewer）、review 結果（@ PR 作者）、PR 留言（@ 對方）、PR 合併或關閉、每天 21:00 的待處理 PR 提醒、⚠️ 直接 push 到 `dev`／`main` 的警告、版本標籤公告 | 所有訊息 |
+| `#github-commits` | 每次 push 的 commit 清單、新分支、⚠️ commit 訊息不符合格式（@ push 的人） | 只有 @提及 |
+
+- **每天 21:00 的提醒**：開了超過 24 小時還沒人 review 的 PR 會 @ reviewer；Approve 超過 24 小時還沒合併的 PR 會 @ PR 作者。沒有待處理的 PR 就不發訊息。GitHub 的排程在尖峰時段可能晚幾分鐘。
+- **想立刻檢查一次**：GitHub → Actions → Discord 通知 → Run workflow。
+- **只有包含這個 workflow 的分支才會發 push 通知。** 比較舊的分支先 `git merge dev`（第 4 節）就會開始通知。
+- **通知沒出現**：到 GitHub 的 Actions 頁面點開這次執行，看紀錄裡的錯誤訊息。
+
+### 設定（repo 擁有者做一次）
+
+repo → Settings → Secrets and variables → Actions：
+
+| 類型 | 名稱 | 內容 |
+|---|---|---|
+| Secret | `DISCORD_WEBHOOK_PR` | `#github-pr` 頻道的 Webhook 網址 |
+| Secret | `DISCORD_WEBHOOK_COMMITS` | `#github-commits` 頻道的 Webhook 網址 |
+| Variable | `DISCORD_USER_MAP` | GitHub 帳號對 Discord 使用者 ID 的 JSON，例如 `{"帳號A": "1234…", "帳號B": "5678…"}` |
+
+- Webhook 網址等於頻道的發文權限，**只能放在 Secret**，不要寫進任何檔案或貼到聊天裡。外洩的話就在 Discord 刪掉重建。
+- Discord 使用者 ID：Discord 設定 → 進階 → 開啟「開發者模式」，在頭像上按右鍵 →「複製使用者 ID」。
+- 開發期間 repo 的預設分支設為 `dev`，因為每日提醒的排程只會在預設分支執行。繳交前改回 `main`（第 12 節）。
+
+---
+
+## 14. 第一次練習：用這份文件走一次流程
 
 **repo 擁有者：**
 

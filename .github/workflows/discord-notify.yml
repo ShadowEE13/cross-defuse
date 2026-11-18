@@ -1,0 +1,42 @@
+# Cross Defuse：GitHub → Discord 通知
+# 頻道內容與設定方式見 CONTRIBUTING.md 第 13 節
+name: Discord 通知
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  pull_request:
+    types: [opened, reopened, ready_for_review, review_requested, closed]
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+  schedule:
+    # 每天 21:00（台灣時間 UTC+8 = UTC 13:00）檢查待處理的 PR。
+    # 排程只會在預設分支上執行；GitHub 尖峰時段可能晚幾分鐘。
+    - cron: '0 13 * * *'
+  # 在 GitHub 的 Actions 頁面手動執行一次 PR 提醒檢查
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: 送出 Discord 通知
+        run: node .github/scripts/discord-notify.mjs
+        env:
+          DISCORD_WEBHOOK_PR: ${{ secrets.DISCORD_WEBHOOK_PR }}
+          DISCORD_WEBHOOK_COMMITS: ${{ secrets.DISCORD_WEBHOOK_COMMITS }}
+          DISCORD_USER_MAP: ${{ vars.DISCORD_USER_MAP }}
+          GITHUB_TOKEN: ${{ github.token }}
