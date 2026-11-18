@@ -80,6 +80,21 @@ main          穩定、可執行的版本；只在里程碑時從 dev 合併
 - **已合併的分支在繳交前不要刪**：README 要說明分支，助教也會看歷史。
 - 同一個模組之後還要改，可以繼續用原本的分支，但開工前要先把最新的 `dev` 合進來（見第 4 節）。
 
+### 分支與標籤保護（GitHub Rulesets）
+
+repo 在 Settings → Rules → Rulesets 設了三組規則：
+
+| 規則 | 對象 | 內容 |
+|---|---|---|
+| `protect-dev` | `dev` | 只能透過 PR 合併（不需要 Approve，保留第 3.6 節的 24 小時規則）、只允許 Merge、禁止 force push 和刪除 |
+| `protect-main` | `main` | 只能透過 PR 合併、需要 1 個 Approve、只允許 Merge、禁止 force push 和刪除 |
+| `protect-release-tags` | `v*` 標籤 | 推上去之後不能移動、不能刪除；仍然可以建立新標籤 |
+
+- **規則要等 repo 擁有者的 GitHub Pro 生效才會執行**（private repo 的限制；Pro 透過 GitHub Student Developer Pack 申請）。在那之前請自己遵守第 0 節的規則，直接 push 到 `dev`／`main` 時 Discord 也會發警告。
+- Bypass list 留空：repo 擁有者也一樣要遵守。
+- 不要勾 Require linear history，會擋掉 merge commit。
+- push 被拒絕、訊息裡有 `GH013: Repository rule violations`：先看錯誤訊息列出是哪一條規則擋下的。只有**直接 push 到 `dev` 被擋**時，才照第 10 節「不小心直接 commit 在 `dev` 上」把 commit 搬到新分支，再發 PR；其他情況（例如 `main` 或標籤）先停手，在群組問。
+
 ---
 
 ## 3. 日常流程
@@ -139,9 +154,30 @@ git push                                 # 之後
 
 ### 3.6 合併
 
-- 對方 Approve 後，由**開 PR 的人**按 **Merge pull request** → 選 **Create a merge commit** → **Confirm merge**。
+對方 Approve 後就可以合併，**開 PR 的人或按 Approve 的人都可以按**。Approve 的人要合併前，先確認下面 4 點都成立；有任何一點不成立，就留給開 PR 的人合併。
+
+| 前提 | 怎麼確認 |
+|---|---|
+| 開 PR 的人沒有喊停 | PR 不是 **Draft**，PR 模板也沒有勾「先不要合併」 |
+| Approve 的是最新版本 | Approve 之後沒有新的 commit。有新 commit 時，reviewer 要重新檢查最新的差異（Files changed）並**再送出一次 Approve**，才能合併；不能沿用舊版本的 Approve（GitHub 不會自動取消舊的 Approve） |
+| 沒有衝突 | PR 頁面顯示 **This branch has no conflicts with the base branch**；有衝突交回開 PR 的人解決 |
+| 沒有改到 `protocol/PROTOCOL.md` | 協定一改兩端都要跟著改，合併的時間點由開 PR 的人決定 |
+
+「Approve 的是最新版本」不論誰合併都適用：開 PR 的人在對方 Approve 後又推了新 commit，也要等對方重新 Approve 才能合併。
+
+合併步驟（誰按都一樣）：
+
+- **Merge pull request** → 選 **Create a merge commit** → **Confirm merge**。
 - 合併後 GitHub 會出現 **Delete branch** 按鈕，**不要按**。
-- 對方超過 24 小時沒回應，而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
+- `#github-pr` 會自動通知合併，不用另外在群組講。
+
+開 PR 的人：
+
+- 還沒寫完、不需要 review：開成 **Draft**（Create pull request 旁的箭頭 → **Create draft pull request**），準備好再按 **Ready for review**。
+- 想先讓對方 review，但還不能合併（例如要等另一端一起改）：在 PR 模板勾「先不要合併」並寫原因，可以合併時再取消勾選。
+- 對方超過 24 小時完全沒 review（沒有 Approve、Comment 或 Request changes），而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
+
+`dev` → `main` 的里程碑 PR 另外照第 11 節，兩人都 Approve 才合併。
 
 ### 3.7 合併後
 
@@ -235,7 +271,7 @@ git push
 
 1. 先在群組說「我要改 X」。
 2. 在自己的分支修改。**PROTOCOL.md 的變動要和對應的程式放在同一個 PR。**
-3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則。
+3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則；改到 `PROTOCOL.md` 的 PR 只由開 PR 的人合併（見 3.6）。
 4. 合併後，對方把 `dev` 合進自己的分支（第 4 節），並更新自己那一端的程式。
 
 ---
@@ -336,11 +372,12 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 1. GitHub 開 PR：**base 選 `main`**，compare 選 `dev`，標題寫 `release: v0.5`。
 2. 兩人各自 `git pull` 並實際跑一次系統，**兩人都 Approve 才合併**。
-3. 合併後打標籤：
+3. 合併後打標籤。**標籤推上去之後不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請自己遵守。打之前先確認目前在剛合併的 commit 上：
 
    ```bash
    git switch main
    git pull
+   git log --oneline -1          # 應該是「Merge pull request … from …/dev」
    git tag -a v0.5 -m "核心完成、通過判斷點"
    git push origin v0.5
    ```
@@ -353,7 +390,7 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 - 繳交前照 [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) 逐項檢查。
 - 繳交前把 repo 的預設分支改回 `main`：Settings → General → Default branch。
-- **12/14（一）18:00 之後不再 push 到 `main`，也不移動 `v1.0-submission` 標籤。**
+- **12/14（一）18:00 之後不再 push 到 `main`。** `v1.0-submission` 標籤推上去之後**不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請勿移動或刪除繳交標籤。
 - 之後想繼續開發（例如當作品集），另開分支，例如 `post-submission`。
 
 ---
