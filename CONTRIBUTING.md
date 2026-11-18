@@ -139,9 +139,30 @@ git push                                 # 之後
 
 ### 3.6 合併
 
-- 對方 Approve 後，由**開 PR 的人**按 **Merge pull request** → 選 **Create a merge commit** → **Confirm merge**。
+對方 Approve 後就可以合併，**開 PR 的人或按 Approve 的人都可以按**。Approve 的人要合併前，先確認下面 4 點都成立；有任何一點不成立，就留給開 PR 的人合併。
+
+| 前提 | 怎麼確認 |
+|---|---|
+| 開 PR 的人沒有喊停 | PR 不是 **Draft**，PR 模板也沒有勾「先不要合併」 |
+| Approve 的是最新版本 | Approve 之後沒有新的 commit。有新 commit 時，reviewer 要重新檢查最新的差異（Files changed）並**再送出一次 Approve**，才能合併；不能沿用舊版本的 Approve（GitHub 不會自動取消舊的 Approve） |
+| 沒有衝突 | PR 頁面顯示 **This branch has no conflicts with the base branch**；有衝突交回開 PR 的人解決 |
+| 沒有改到 `protocol/PROTOCOL.md` | 協定一改兩端都要跟著改，合併的時間點由開 PR 的人決定 |
+
+「Approve 的是最新版本」不論誰合併都適用：開 PR 的人在對方 Approve 後又推了新 commit，也要等對方重新 Approve 才能合併。
+
+合併步驟（誰按都一樣）：
+
+- **Merge pull request** → 選 **Create a merge commit** → **Confirm merge**。
 - 合併後 GitHub 會出現 **Delete branch** 按鈕，**不要按**。
-- 對方超過 24 小時沒回應，而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
+- `#github-pr` 會自動通知合併，不用另外在群組講。
+
+開 PR 的人：
+
+- 還沒寫完、不需要 review：開成 **Draft**（Create pull request 旁的箭頭 → **Create draft pull request**），準備好再按 **Ready for review**。
+- 想先讓對方 review，但還不能合併（例如要等另一端一起改）：在 PR 模板勾「先不要合併」並寫原因，可以合併時再取消勾選。
+- 對方超過 24 小時完全沒 review（沒有 Approve、Comment 或 Request changes），而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
+
+`dev` → `main` 的里程碑 PR 另外照第 11 節，兩人都 Approve 才合併。
 
 ### 3.7 合併後
 
@@ -235,7 +256,7 @@ git push
 
 1. 先在群組說「我要改 X」。
 2. 在自己的分支修改。**PROTOCOL.md 的變動要和對應的程式放在同一個 PR。**
-3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則。
+3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則；改到 `PROTOCOL.md` 的 PR 只由開 PR 的人合併（見 3.6）。
 4. 合併後，對方把 `dev` 合進自己的分支（第 4 節），並更新自己那一端的程式。
 
 ---
