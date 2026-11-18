@@ -202,11 +202,17 @@ async function onPullRequest() {
   if (['opened', 'reopened', 'ready_for_review'].includes(action)) {
     if (pr.draft) return;
     const targets = reviewers.length ? reviewers : othersOf(author);
-    let content = `📬 ${mention(author)} ${action === 'reopened' ? '重新開啟了' : '開了'} PR #${pr.number}`;
+    const what = {
+      opened: `開了 PR #${pr.number}`,
+      reopened: `重新開啟了 PR #${pr.number}`,
+      ready_for_review: `把 PR #${pr.number} 從草稿轉為可 review`,
+    }[action];
+    let content = `📬 ${mention(author)} ${what}`;
     if (targets.length) content += `，${mentionAll(targets)} 請 review`;
     if (!reviewers.length) content += '\n（還沒指定 reviewer，記得在 PR 右側的 Reviewers 選人）';
-    // 已指定的 reviewer 由 review_requested 事件 @，這裡只顯示名字，避免同一個人被 @ 兩次
-    const ping = reviewers.length ? [] : targets;
+    // 一般開 PR 時，已指定的 reviewer 會由 review_requested 事件 @，這裡只顯示名字，避免被 @ 兩次。
+    // 草稿轉 Ready（草稿期間的 review_requested 被略過）和重新開啟（不會觸發 review_requested）要在這裡 @。
+    const ping = action === 'opened' && reviewers.length ? [] : targets;
     if (pr.base.ref === 'main' && pr.head.ref !== 'dev') {
       content += '\n⚠️ 這個 PR 的 base 是 `main`，一般 PR 應該選 `dev`';
     }
