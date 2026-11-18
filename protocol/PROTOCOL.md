@@ -36,6 +36,7 @@
 - 一行最多 95 個字元（不含 `\n`）；Arduino 的接收緩衝區是 96 bytes，超過的整行丟掉
 - 接收端要忽略 `\r`（Arduino 的 `Serial.println()` 會送出 `\r\n`）
 - 收到無法解析的行：回覆 `ERR,<原始內容>`，程式不可以因此當掉
+- 收到 `ERR`：只記 log，**不回** `ERR`（不然兩端會互相回 `ERR`，例如原始內容有空欄位時）
 - 收到 `CFG` 但模組是自己用不到的：直接忽略，不回 `ERR`
 - 樹莓派讀取 MAX78000 時，只處理以 `KW,` 開頭的行，其他行當作除錯訊息忽略（KWS20 範例程式會印出很多 log）
 
@@ -57,7 +58,7 @@
 
 | 階段 | 什麼時候開始 | 開放的操作 |
 |---|---|---|
-| `IDLE` | 開機、還沒開局 | 只有握手 |
+| `IDLE` | 開機、還沒開局 | 只有握手（握手後樹莓派就開始廣播 `STATE`，見 4.3） |
 | `EXPLORE` | `GAME_START` | 平台移動（`DIR`）與尖刺球挑戰、`BUTTON`、`MORSE` |
 | `SYNC` | 啟用的 `BUTTON`、`MORSE` 都解除，**而且**平台停在出口 `E`（見下方） | 同步鎖（`POT`、`LEVER`） |
 | `DEFUSE` | `SYNC` 解除（出口門打開） | 拔線（`WIRES`） |
@@ -98,20 +99,31 @@
 
 | 指令 | 方向 | 參數 | 範例 | 說明 |
 |---|---|---|---|---|
-| `HELLO` | PC → RPi | — | `HELLO` | Unity 啟動時送出；樹莓派以來源 IP 當作 PC 位址 |
+| `HELLO` | PC → RPi | — | `HELLO` | Unity 啟動時送出；樹莓派以來源 IP 當作 PC 位址。重送規則見下方 |
 | `HELLO` | RPi → Arduino / MAX78000 | — | `HELLO` | 開啟序列埠後送出 |
 | `HELLO` | Arduino → RPi | — | `HELLO` | Arduino 開機（`setup()` 結束）時主動送一次 |
 | `ACK` | 回覆方 → 發送方 | `HELLO` | `ACK,HELLO` | 握手成功 |
 
 - Arduino 在序列埠被開啟時會自動重新開機，樹莓派開埠後要等約 2 秒再送 `HELLO`，或持續重送直到收到 `ACK`。
 - Arduino 開機時主動送 `HELLO`，是為了處理「遊戲中 Arduino 自己重開機」（例如 SG90 啟動電流讓電壓掉下去）：這時序列埠沒有斷，樹莓派察覺不到，只能靠 Arduino 主動說。兩邊都送 `HELLO` 也沒關係，收到就回 `ACK,HELLO`。
-- 樹莓派收到 `HELLO` 時，清除該來源的 `seq` 紀錄（見 4.4），因為對方可能剛重新啟動。
-- **遊戲進行中收到 `HELLO`**（Unity 或 Arduino 重開、剛連上），樹莓派回 `ACK` 後，把這一局的資料重送給對方：`MODULES`、所有 `CFG`、`MAP`、`POS`、`STAGE`，接著立刻送一次 `STATE`（倒數與失誤）。Unity 開局後 1 秒內沒收到 `MAP`（UDP 掉包），也可以再送一次 `HELLO` 要求重送。
+- **Unity 的 `HELLO` 重送**（UDP 會掉包；`HELLO` 掉了，樹莓派就不知道 PC 的位址，什麼都送不過去）：
+  1. 送出 `HELLO` 後 1 秒內沒收到 `ACK,HELLO`，就再送一次，每秒一次，直到收到。
+  2. 握手成功後，**任何階段**（包括 `IDLE`、`OVER`）超過 1 秒沒收到 `STATE`，就當作斷線，回到第 1 步重新送 `HELLO`。樹莓派中途重開機時會忘記 PC 的位址，靠這條連回來；樹莓派握手後就一直廣播 `STATE`（見 4.3），所以正常時不會觸發。
+- 樹莓派收到 `HELLO` 時，清除該來源的 `seq` 紀錄（見 4.4），因為對方可能剛重新啟動。`IDLE` 時收到 `HELLO` 只回 `ACK,HELLO`（還沒有這一局的資料可以補送）。
+- **遊戲進行中收到 `HELLO`**（Unity 或 Arduino 重開、剛連上，或 Unity 發現開局資料沒收齊），樹莓派回 `ACK` 後，把這一局的資料重送給對方：`MODULES`、所有 `CFG`、`MAP`、`POS`、`STAGE`，接著立刻送一次 `STATE`（倒數與失誤）。Unity 怎麼檢查開局資料有沒有收齊，見 4.2。
 - **`OVER` 階段收到 `HELLO`**：一樣回 `ACK,HELLO`，照上一條補送整局資料和 `STATE`（`STAGE` 是 `OVER`），最後再送 `GAME_OVER`（對 PC 一樣連送 3 次）。用途：Unity 漏收 `GAME_OVER` 時補抓勝負與原因（見 4.3）；Arduino 在 `OVER` 時重開機，也能知道 LCD 要顯示 `DEFUSED` 還是 `BOOM`。
 
 ### 4.2 開局資料（樹莓派 → PC / Arduino）
 
 每局開始前依序送出：`MODULES` → `CFG,SERIAL` → `CFG`（每個啟用的模組一行）→ `MAP` → `POS`，然後才送 `GAME_START`。兩端都會收到全部的 `CFG`，用不到的忽略。
+
+**Unity 檢查開局資料有沒有收齊**（UDP 會掉包；Arduino 走 Serial 不用檢查）：
+
+1. Unity 記住這一局收到了哪些：`MODULES`、`CFG,SYNC`、`MAP`、`POS`，以及有沒有收到 `GAME_START`。**收到 `GAME_OVER` 時全部清掉**；`GAME_OVER` 也是 `OVER` 補送的最後一行，所以下一局的資料一定要重新收齊，不會拿上一局的 `MAP` 充數。
+2. 什麼時候檢查：收到 `GAME_START` 時；或是 `GAME_START` 本身掉了，收到的 `STATE` 階段已經不是 `IDLE`／`OVER`、但這局還沒收到 `GAME_START` 時。
+3. 四個裡面缺任何一個，就送 `HELLO`，樹莓派會補送整局資料（4.1）；補送後還缺，每秒最多再送一次，直到收齊。
+
+只檢查這四個，是因為 Unity 只用到這些（`CFG,SYNC` 的旋鈕目標要顯示在 VR 門上）；其他 `CFG` 是給 Arduino 的。
 
 | 指令 | 參數 | 範例 | 說明 |
 |---|---|---|---|
@@ -158,11 +170,16 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 |---|---|---|---|---|
 | `GAME_START` | RPi → PC / Arduino | `<秒數>` | `GAME_START,300` | 開始倒數，階段進入 `EXPLORE` |
 | `STAGE` | RPi → PC / Arduino | `<階段>` | `STAGE,SYNC` | 階段改變時立刻送出（見 3.1） |
-| `STATE` | RPi → PC / Arduino | `<剩餘秒數>,<失誤數>,<solved_mask>,<階段>,<平台x>,<平台y>` | `STATE,287,1,1,EXPLORE,3,5` | 週期性廣播完整狀態：PC 每 200 ms、Arduino 每 1 s。`OVER` 時也照送（見下方） |
+| `STATE` | RPi → PC / Arduino | `<剩餘秒數>,<失誤數>,<solved_mask>,<階段>,<平台x>,<平台y>` | `STATE,287,1,1,EXPLORE,3,5` | 週期性廣播完整狀態：PC 每 200 ms、Arduino 每 1 s。握手後就開始送，`IDLE`、`OVER` 也照送（見下方） |
 | `STRIKE` | RPi → Arduino | `<失誤數>` | `STRIKE,2` | 即時通知失誤：蜂鳴器響、失誤燈多亮一顆 |
 | `TRAP` | RPi → PC / Arduino | `<x>,<y>,<毫秒>` | `TRAP,1,6,3000` | 平台移進尖刺球的格子 `(x, y)`，挑戰開始，持續 `<毫秒>`。VR 的尖刺球開始攻擊，VR 玩家要閃開；Arduino 讓那一格快閃。見 4.5 |
 | `GAME_OVER` | RPi → PC / Arduino | `<WIN／LOSE>,<原因>` | `GAME_OVER,LOSE,WIRE` | 遊戲結束，階段進入 `OVER`。原因：`DEFUSED`（按下拆彈按鈕）、`TIME`（倒數歸零）、`STRIKES`（失誤滿 3 次）、`WIRE`（拔錯線） |
 
+- **開局前（`IDLE`）的 `STATE`**：握手後就開始廣播，格式不變：`STATE,<這局設定的秒數>,0,0,IDLE,0,0`（例 `STATE,300,0,0,IDLE,0,0`）。
+  - 剩餘秒數送這局設定的長度（`config.yaml` 的 `game.time_limit_sec`），開局前 TM1637 和 VR 就顯示 05:00；送 0 看起來會像時間已經到了。
+  - 失誤數、`solved_mask` 送 0。
+  - 平台座標在 `IDLE` 沒有意義，固定送 `0,0`（Arduino 只收 0–7，不能送 `-1`）。接收端在 `IDLE` 不要畫平台。
+  - `IDLE`、`OVER` 也一直送，是因為 Unity 用 `STATE` 判斷連線還在（4.1）。
 - `STATE` 是完整快照：`STAGE`、`POS` 這些 UDP 封包掉了，下一個 `STATE` 也會補上正確的階段和平台位置。`TRAP` 掉了的話，那次挑戰 VR 的尖刺球不會攻擊，等於直接通過，不會多扣分。
 - PC 端以 `STATE` 中失誤數的增加觸發手把震動。
 - `SYNC` 時，樹莓派每次送 `STATE` 給 PC，後面接著送一次最新的 `POT`（見 4.6）。
@@ -171,7 +188,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 
 **Unity 漏收 `GAME_OVER` 時怎麼補抓勝負**（3 次都掉時，`STATE` 只看得出遊戲結束、看不出輸贏）：
 
-1. Unity 記住這一局有沒有收到 `GAME_OVER`，收到 `GAME_START` 時清掉。
+1. Unity 記住這一局有沒有收到 `GAME_OVER`。新的一局開始時清掉：收到 `GAME_START`，或 `GAME_START` 掉了、但收到的 `STATE` 階段已經變成 `EXPLORE` 以後。
 2. 收到的 `STATE` 階段是 `OVER`、但這局還沒收到 `GAME_OVER`：送 `HELLO`。之後每秒最多再送一次，直到收到 `GAME_OVER`。
 3. 樹莓派在 `OVER` 收到 `HELLO`，會在補送的最後加上 `GAME_OVER`（見 4.1）。
 
@@ -290,6 +307,9 @@ sequenceDiagram
     RPi->>PC: ACK,HELLO
     RPi->>ARD: HELLO
     ARD->>RPi: ACK,HELLO
+    loop IDLE：握手後就開始廣播（PC 每 200 ms／Arduino 每 1 s）
+        RPi->>PC: STATE,300,0,0,IDLE,0,0
+    end
     Note over PC,ARD: 開局資料（PC 和 Arduino 都會收到）
     RPi->>ARD: MODULES,15
     RPi->>ARD: CFG,SERIAL,4827
@@ -395,12 +415,16 @@ sequenceDiagram
 | 進入 `SYNC` 要三個條件同時成立：啟用的模組都解除、平台在 `E`、平台沒有在移動；`E` 在點矩陣用雙閃 | 2026-11-19 | PR #7 review：模組先解完就切 `SYNC` 的話，平台會停在半路動不了；VR 玩家也要站在門前才拉得到拉桿。等移動結束才切，VR 畫面上平台已經到門前。`E` 不是尖刺球格，所以切換時不會有挑戰進行到一半。雙閃和尖刺球、線索、挑戰中的單純閃爍都分得出來。條件只在樹莓派判斷，Arduino 照收到的 `STAGE` 走，韌體不用改 |
 | `SYNC` 的數值只在 UDP 那兩段定期重送：樹莓派每次送 `STATE` 後重送最新的 `POT`；Unity 的 `LEVER` 變化就送、沒變化每 200 ms 重送；Serial 那兩段照舊 | 2026-11-19 | PR #7 review：旋鈕或拉桿停住時，最後一包掉了，對方的指針會一直停在舊位置。Serial 不會掉包，只有 UDP 要補；連續數值只在乎最新值，所以用定期重送，不用 `seq`／`ACK`。Unity 變化時立刻送，是為了不讓實體 SG90 多等 200 ms。樹莓派只在數值改變時才轉給 Arduino，Serial 流量和原本一樣，Arduino 送 `POT`、收 `LEVER` 的方式都沒變 |
 | `GAME_OVER` 掉包靠 `HELLO` 補送；`STATE` 格式不變，`OVER` 時照常廣播 | 2026-11-19 | PR #7 review：UDP 的 `GAME_OVER` 3 次都掉時，Unity 只知道結束、不知道勝負。另一個做法是把勝負和原因加進 `STATE`，但 Arduino 解析 `STATE` 時會檢查欄位數，加欄位就得改韌體；Serial 也不會掉包，沒必要。沿用 `HELLO` 補送，Arduino 在 `OVER` 時重開機也能一起拿到結果 |
+| Unity 的 `HELLO` 1 秒沒收到 `ACK` 就重送；握手後任何階段超過 1 秒沒收到 `STATE` 也重送 `HELLO`；樹莓派握手後就一直廣播 `STATE`（`IDLE` 送 `STATE,<設定秒數>,0,0,IDLE,0,0`） | 2026-11-19 | repo 審查：`HELLO` 走 UDP，掉了樹莓派就不知道 PC 的位址；樹莓派中途重開也會忘記。把 `STATE` 當作心跳，Unity 不用另外的指令就能發現斷線。只在遊戲中檢查的話，開局前樹莓派重開就救不回來，所以 `IDLE` 也要送 `STATE`。格式不變；座標送 `0,0` 是因為 Arduino 只收 0–7；秒數送設定的長度，開局前顯示 05:00 比 00:00 合理 |
+| Unity 在開局時檢查 `MODULES`、`CFG,SYNC`、`MAP`、`POS` 有沒有收齊，缺就送 `HELLO`；收到 `GAME_OVER` 時清掉紀錄 | 2026-11-19 | repo 審查：原本只補救了 `MAP`，`CFG,SYNC`、`MODULES` 掉了 Unity 不會發現。沿用 `HELLO` 補送，不用新指令。`GAME_START` 本身也可能掉，所以看到 `STATE` 已經開局也要檢查。在 `GAME_OVER` 清掉，下一局才不會拿上一局的資料充數 |
+| 收到 `ERR` 只記 log、不回 `ERR` | 2026-11-19 | repo 審查：兩端都對 `ERR` 回 `ERR` 的話，原始內容有空欄位時會互相回好幾輪 |
 | 被尖刺球碰到、退回上一格不算移進那一格，不會重新挑戰 | 2026-11-19 | 上一格可能也是尖刺球（剛挑戰成功、停在那裡）。退回是被動的，不是玩家選擇冒險；如果算新挑戰，一次被碰到可能接著再扣一次 |
 
 ## 變更紀錄
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v0.3 | 2026-11-19 | 依 repo 審查補充 Unity 那段 UDP 的補救規則：`HELLO` 沒收到 `ACK` 重送、超過 1 秒沒收到 `STATE` 重送 `HELLO`（4.1）；開局資料收齊檢查（4.2）；`IDLE` 也廣播 `STATE`、座標送 `0,0`（4.3）；收到 `ERR` 不回 `ERR`（第 2 節）；時序圖補上 `IDLE` 的 `STATE`。訊息格式都沒變，Arduino 韌體不用改 |
 | v0.3 | 2026-11-19 | 依 PR #7 review 修改：進入 `SYNC` 要平台停在 `E`（3.1），`E` 在點矩陣用雙閃（4.2）；`OVER` 時 `STATE` 照常廣播，Unity 漏收 `GAME_OVER` 時用 `HELLO` 補抓（4.1、4.3）；`SYNC` 的 `POT`／`LEVER` 在 UDP 段定期重送（4.6）；被尖刺球碰到、退回上一格不算新挑戰（4.5）；時序圖補上抵達 `E`、`SYNC` 重送與補抓 `GAME_OVER`。訊息格式都沒變，Arduino 韌體不用改 |
 | v0.3 | 2026-11-18 | 改成新玩法：模組改為 `BUTTON`、`MORSE`、`SYNC`、`WIRES`；新增階段（`STAGE`，並放進 `STATE`）、地圖（`MAP`，8×8）、平台位置（`POS`）、尖刺球挑戰（`TRAP` 帶挑戰時間、Unity 回報 `FAIL,TRAP`、碰到退回上一格）、結尾（`UNLOCK`、`FINAL` 階段、VR 拉桿、開蓋、拆彈按鈕）、炸彈序號（`CFG,SERIAL`）、各模組 `CFG` 格式（依謎題規則初稿；`CFG,BUTTON` 帶短按／長按模式）、同步鎖 0–9 刻度、LCD 與失誤燈、`GAME_OVER` 原因；`DIR` 從選做改成核心；Arduino 開機主動送 `HELLO`，遊戲中收到 `HELLO` 時重送整局資料；點矩陣改接 Arduino；刪除 `MAZE_DOT` 與 v0.2 的 VR 模組 |
 | v0.2 | 2026-11-12 | 標出核心／選做模組；新增 `MODULES`（選做模組開關）與 `DIR`（按鈕版迷宮方向輸入） |
