@@ -80,6 +80,21 @@ main          穩定、可執行的版本；只在里程碑時從 dev 合併
 - **已合併的分支在繳交前不要刪**：README 要說明分支，助教也會看歷史。
 - 同一個模組之後還要改，可以繼續用原本的分支，但開工前要先把最新的 `dev` 合進來（見第 4 節）。
 
+### 分支與標籤保護（GitHub Rulesets）
+
+repo 在 Settings → Rules → Rulesets 設了三組規則：
+
+| 規則 | 對象 | 內容 |
+|---|---|---|
+| `protect-dev` | `dev` | 只能透過 PR 合併（不需要 Approve，保留第 3.6 節的 24 小時規則）、只允許 Merge、禁止 force push 和刪除 |
+| `protect-main` | `main` | 只能透過 PR 合併、需要 1 個 Approve、只允許 Merge、禁止 force push 和刪除 |
+| `protect-release-tags` | `v*` 標籤 | 推上去之後不能移動、不能刪除；仍然可以建立新標籤 |
+
+- **規則要等 repo 擁有者的 GitHub Pro 生效才會執行**（private repo 的限制；Pro 透過 GitHub Student Developer Pack 申請）。在那之前請自己遵守第 0 節的規則，直接 push 到 `dev`／`main` 時 Discord 也會發警告。
+- Bypass list 留空：repo 擁有者也一樣要遵守。
+- 不要勾 Require linear history，會擋掉 merge commit。
+- push 被拒絕、訊息裡有 `GH013: Repository rule violations`：先看錯誤訊息列出是哪一條規則擋下的。只有**直接 push 到 `dev` 被擋**時，才照第 10 節「不小心直接 commit 在 `dev` 上」把 commit 搬到新分支，再發 PR；其他情況（例如 `main` 或標籤）先停手，在群組問。
+
 ---
 
 ## 3. 日常流程
@@ -357,11 +372,12 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 1. GitHub 開 PR：**base 選 `main`**，compare 選 `dev`，標題寫 `release: v0.5`。
 2. 兩人各自 `git pull` 並實際跑一次系統，**兩人都 Approve 才合併**。
-3. 合併後打標籤：
+3. 合併後打標籤。**標籤推上去之後不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請自己遵守。打之前先確認目前在剛合併的 commit 上：
 
    ```bash
    git switch main
    git pull
+   git log --oneline -1          # 應該是「Merge pull request … from …/dev」
    git tag -a v0.5 -m "核心完成、通過判斷點"
    git push origin v0.5
    ```
@@ -374,7 +390,7 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 - 繳交前照 [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md) 逐項檢查。
 - 繳交前把 repo 的預設分支改回 `main`：Settings → General → Default branch。
-- **12/14（一）18:00 之後不再 push 到 `main`，也不移動 `v1.0-submission` 標籤。**
+- **12/14（一）18:00 之後不再 push 到 `main`。** `v1.0-submission` 標籤推上去之後**不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請勿移動或刪除繳交標籤。
 - 之後想繼續開發（例如當作品集），另開分支，例如 `post-submission`。
 
 ---
