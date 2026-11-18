@@ -23,6 +23,15 @@ class ProtocolError(ValueError):
     """收到無法解析的行。"""
 
 
+def _is_token(s: str) -> bool:
+    """參數只能用可列印、不含空白的 ASCII（! 到 ~，也就是 33–126）。
+
+    收到的 bytes 是用 errors="replace" 解碼的，非 ASCII 會變成 U+FFFD，
+    在這裡一律擋掉，不讓它進到遊戲邏輯或被原樣送出去。
+    """
+    return s != "" and all("!" <= ch <= "~" for ch in s)
+
+
 @dataclass(frozen=True)
 class Message:
     cmd: str
@@ -57,8 +66,8 @@ def parse_line(line: str) -> Message | None:
         raise ProtocolError(f"指令名稱不合法：{cmd!r}")
     args = tuple(parts[1:])
     for arg in args:
-        if arg == "" or any(ch.isspace() for ch in arg):
-            raise ProtocolError("參數不能是空的，也不能含空白")
+        if not _is_token(arg):
+            raise ProtocolError("參數不能是空的，也只能用不含空白的 ASCII")
     return Message(cmd, args)
 
 
@@ -69,8 +78,8 @@ def format_msg(cmd: str, *args: object) -> str:
     parts = [cmd]
     for arg in args:
         s = str(arg)
-        if s == "" or "," in s or any(ch.isspace() for ch in s):
-            raise ValueError(f"參數不能是空的，也不能含逗號或空白：{s!r}")
+        if "," in s or not _is_token(s):
+            raise ValueError(f"參數不能是空的、不能含逗號，也只能用不含空白的 ASCII：{s!r}")
         parts.append(s)
     line = ",".join(parts)
     if len(line) > MAX_OUT_LEN:

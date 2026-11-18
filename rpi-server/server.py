@@ -14,6 +14,7 @@ import argparse
 import logging
 import queue
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -65,15 +66,28 @@ def setup_logging(level: str, log_dir: Path) -> Path:
     return log_file
 
 
+def _err_char(ch: str) -> str:
+    if ch.isspace():
+        return "_"
+    if "!" <= ch <= "~":  # 可列印的 ASCII（33–126）照原樣
+        return ch
+    return "?"  # 中文、亂碼位元組（解碼後是 U+FFFD）、控制字元
+
+
 def err_line(raw: str) -> str:
-    """回覆 ERR,<原始內容>；原始內容的空白換成 _、太長截斷，避免對方再解析失敗。"""
-    cleaned = "".join("_" if ch.isspace() else ch for ch in raw.strip("\r\n"))[:64]
+    """回覆 ERR,<原始內容>。
+
+    原始內容只保留可列印的 ASCII：空白換成 _，其他（中文、亂碼、控制字元）換成 ?，
+    太長截到 64 字元。這樣回覆一定送得出去，對方也不會再解析失敗。
+    """
+    cleaned = "".join(_err_char(ch) for ch in raw.strip("\r\n"))[:64]
     return f"ERR,{cleaned or '_'}\n"
 
 
 class Server:
     def __init__(self, cfg: dict, arduino_url: str | None) -> None:
         self.events: queue.Queue = queue.Queue()
+        self._stop = threading.Event()
         self.game = Game(cfg.get("game", {}))
 
         net = cfg.get("network", {})
@@ -104,7 +118,7 @@ class Server:
             link.start()
         log.info("伺服器啟動，按 Ctrl+C 結束")
         try:
-            while True:
+            while not self._stop.is_set():
                 try:
                     ev = self.events.get(timeout=TICK_SEC)
                 except queue.Empty:
@@ -112,12 +126,12 @@ class Server:
                 now = time.monotonic()
                 out: list[Outbound] = []
                 while ev is not None:  # 一次把 queue 裡的事件處理完
-                    out += self.process(ev, now)
+                    out += self._guard("事件", self.process, ev, now)
                     try:
                         ev = self.events.get_nowait()
                     except queue.Empty:
                         ev = None
-                out += self.game.tick(now)
+                out += self._guard("tick", self.game.tick, now)
                 self.dispatch(out)
         except KeyboardInterrupt:
             log.info("收到 Ctrl+C，結束")
@@ -125,6 +139,22 @@ class Server:
             self.udp.close()
             for link in self.serials.values():
                 link.close()
+
+    def stop(self) -> None:
+        """讓 run() 結束（測試用；平常按 Ctrl+C）。"""
+        self._stop.set()
+
+    @staticmethod
+    def _guard(what: str, fn, *args) -> list[Outbound]:
+        """執行一次處理；有任何沒想到的例外就記 log、略過這一筆，伺服器繼續跑。
+
+        demo 時伺服器當掉＝整局重來，所以單一事件出錯不能讓整支程式結束。
+        """
+        try:
+            return fn(*args)
+        except Exception:  # noqa: BLE001
+            log.exception("處理%s時發生錯誤，略過這一筆，伺服器繼續執行：%r", what, args[:1])
+            return []
 
     def process(self, ev: object, now: float) -> list[Outbound]:
         if isinstance(ev, LinkStatus):
@@ -154,14 +184,18 @@ class Server:
 
     def dispatch(self, out: list[Outbound]) -> None:
         for o in out:
-            if o.dest == PC:
-                if not self.udp.send(o.line):
-                    log.debug("還不知道 PC 位址，丟掉：%s", o.line.strip())
-            elif o.dest in self.serials:
-                if not self.serials[o.dest].send(o.line):
-                    log.debug("%s 沒連上，丟掉：%s", o.dest, o.line.strip())
-            else:
-                log.warning("未知的目的地 %s：%s", o.dest, o.line.strip())
+            self._guard("送出", self._send_one, o)
+
+    def _send_one(self, o: Outbound) -> list[Outbound]:
+        if o.dest == PC:
+            if not self.udp.send(o.line):
+                log.debug("還不知道 PC 位址，丟掉：%s", o.line.strip())
+        elif o.dest in self.serials:
+            if not self.serials[o.dest].send(o.line):
+                log.debug("%s 沒連上，丟掉：%s", o.dest, o.line.strip())
+        else:
+            log.warning("未知的目的地 %s：%s", o.dest, o.line.strip())
+        return []
 
 
 def main(argv: list[str] | None = None) -> None:

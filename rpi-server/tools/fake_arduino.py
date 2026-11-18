@@ -74,7 +74,8 @@ class FakeArduino:
             print("[fake_arduino] 伺服器還沒連上，沒送出")
             return
         # 跟 Arduino 的 Serial.println() 一樣用 \r\n 結尾
-        conn.sendall((line + "\r\n").encode("ascii", errors="replace"))
+        # 用 UTF-8 送：打中文可以模擬序列埠收到亂碼，測伺服器會不會回 ERR
+        conn.sendall((line + "\r\n").encode("utf-8"))
         print(f"  -> {line}")
 
 

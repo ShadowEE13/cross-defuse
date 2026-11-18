@@ -21,10 +21,13 @@
 
 ```bash
 cd rpi-server
-py -m venv .venv
-source .venv/Scripts/activate      # PowerShell：.venv\Scripts\Activate.ps1
+py -m venv .venv                   # 沒有 py（例如裝的是 Anaconda）就改用：python -m venv .venv
+source .venv/Scripts/activate      # PowerShell：.venv\Scripts\Activate.ps1；Anaconda Prompt／cmd：.venv\Scripts\activate
 pip install -r requirements-dev.txt
 ```
+
+- 輸入 `python --version` 確認是 3.10 以上。
+- 啟用 `.venv` 之後，`python`、`pip` 用的都是 `.venv` 裡的（Anaconda 也一樣），套件不會裝進 conda 環境。
 
 之後每次開三個終端機（都要先 `cd rpi-server` 並啟用 `.venv`）：
 
@@ -49,7 +52,7 @@ INFO    game   PC 已連上
 INFO    game   PC 和 Arduino 都連上了，可以開局
 ```
 
-假 Arduino 的鍵盤操作：`w` `a` `s` `d` 送方向鈕，其他文字原封不動送出（例如 `POT,50`），`q` 結束。假 Unity：`h` 再送一次 HELLO，其他文字原封不動送出。
+假 Arduino 的鍵盤操作：`w` `a` `s` `d` 送方向鈕，其他文字原封不動送出（例如 `POT,50`），`q` 結束。假 Unity：`h` 再送一次 HELLO，其他文字原封不動送出。兩支都用 UTF-8 送，打中文可以測伺服器收到亂碼時會不會回 `ERR,?…` 並繼續執行。
 
 ## 在樹莓派上執行
 
@@ -85,7 +88,7 @@ python server.py
 python -m pytest
 ```
 
-不需要硬體：`tests/test_links.py` 用本機 socket 假裝 Arduino 和 PC。
+不需要硬體：`tests/test_links.py`、`tests/test_server.py` 用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組，並故意讓遊戲邏輯丟例外，確認伺服器回 `ERR` 而且不會當掉。
 
 ## 架構
 
@@ -98,6 +101,7 @@ python -m pytest
 ```
 
 - 每條連線一條讀取執行緒；遊戲邏輯只在主迴圈裡跑，不用處理鎖。
+- 收到看不懂的行（含中文、亂碼）回 `ERR,<原始內容>`，原始內容只留可列印的 ASCII，其他換成 `?`。主迴圈處理每個事件時都會接住例外：記進 log、略過這一筆，伺服器繼續跑（demo 時當掉＝整局重來）。
 - `crossdefuse/game.py` 只有邏輯，不碰網路和序列埠，所以可以直接用 pytest 測。
 - 序列埠用 pyserial 的 `serial_for_url()` 開，所以 `/dev/serial/by-id/...`、`COM5`、`socket://...` 都能用，程式不用改。
 

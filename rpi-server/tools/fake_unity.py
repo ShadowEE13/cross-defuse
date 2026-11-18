@@ -35,7 +35,8 @@ def main() -> None:
     server = (args.host, args.server_port)
 
     def send(line: str) -> None:
-        sock.sendto((line + "\n").encode("ascii", errors="replace"), server)
+        # 用 UTF-8 送（Unity 的 Encoding.UTF8 也是這樣）：打中文可以測伺服器會不會回 ERR
+        sock.sendto((line + "\n").encode("utf-8"), server)
         print(f"  -> {line}")
 
     def recv_loop() -> None:

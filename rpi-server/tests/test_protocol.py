@@ -14,7 +14,8 @@ def test_parse_ignores_crlf_and_blank():
     assert parse_line("") is None
 
 
-@pytest.mark.parametrize("bad", ["hello", "1ABC", "DIR, UP", "DIR,,UP", "DIR,", "A" * 300])
+@pytest.mark.parametrize("bad", ["hello", "1ABC", "DIR, UP", "DIR,,UP", "DIR,", "A" * 300,
+                                 "中文", "DIR,上", "POT,��", "DIR,U\x00P"])
 def test_parse_rejects_bad_lines(bad):
     with pytest.raises(ProtocolError):
         parse_line(bad)
@@ -37,6 +38,8 @@ def test_format_msg():
         format_msg("DIR", "UP,DOWN")
     with pytest.raises(ValueError):
         format_msg("bad")
+    with pytest.raises(ValueError):
+        format_msg("CFG", "中文")
 
 
 def test_format_msg_fits_arduino_buffer():

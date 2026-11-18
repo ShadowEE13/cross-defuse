@@ -102,7 +102,8 @@ class UdpLink:
 
     def _sendto(self, peer: tuple[str, int], line: str) -> bool:
         try:
-            self._sock.sendto(line.encode("ascii"), peer)
+            # 照理只會送 ASCII；萬一混進別的字元就換成 ?，不要讓伺服器因為一行字當掉
+            self._sock.sendto(line.encode("ascii", errors="replace"), peer)
         except OSError as exc:
             log.warning("UDP 送出失敗（%s）：%s", self.name, exc)
             return False
@@ -121,10 +122,13 @@ class UdpLink:
                 continue
             except ConnectionResetError:
                 continue
-            except OSError:
+            except OSError as exc:
                 if self._stop.is_set():
                     break
-                raise
+                # 其他網路錯誤：記下來、稍等再收，不讓讀取執行緒結束
+                log.warning("UDP 接收錯誤（%s）：%s", self.name, exc)
+                self._stop.wait(0.2)
+                continue
             # 一個封包通常是一行，但也容許一次送好幾行
             for line in data.decode("ascii", errors="replace").split("\n"):
                 line = line.rstrip("\r")
@@ -187,7 +191,7 @@ class SerialLink:
             return False
         try:
             with self._write_lock:
-                ser.write(line.encode("ascii"))
+                ser.write(line.encode("ascii", errors="replace"))
         except (self._serial_mod.SerialException, OSError) as exc:
             log.warning("%s 送出失敗：%s", self.name, exc)
             return False
@@ -220,6 +224,8 @@ class SerialLink:
                 self._session(ser)
             except (serial.SerialException, OSError) as exc:
                 log.warning("%s 斷線：%s", self.name, exc)
+            except Exception:  # noqa: BLE001 — 沒想到的錯誤也只重連，不讓讀取執行緒結束
+                log.exception("%s 讀取時發生錯誤，關閉後重連", self.name)
             finally:
                 self._ser = None
                 try:
@@ -249,9 +255,8 @@ class SerialLink:
                     self._set_ready()
                     continue
                 self._events.put(Received(self.name, line))
-        # TODO(⑤)：Arduino 在遊戲中重開機時，序列埠不會斷，這裡察覺不到。
-        #           PROTOCOL v0.3 是「遊戲中收到 HELLO 就重送整局資料」：要確認 Arduino
-        #           開機時會主動送 HELLO，再由 game.py 收到後補送。
+        # Arduino 在遊戲中重開機時序列埠不會斷，這裡察覺不到；但 Arduino 開機會主動送
+        # HELLO（PROTOCOL v0.3），會照一般訊息交給 game.py，⑤ 起由它補送整局資料。
 
     def _set_ready(self) -> None:
         self.ready = True
