@@ -1,0 +1,66 @@
+#pragma once
+// ============================================================
+// 韌體設定：模組開關、時間參數、零件設定
+// 腳位在 pins.h；協定在 protocol/PROTOCOL.md
+// ============================================================
+
+// ---------- 模組開關（1＝編進來，0＝不編）----------
+// Uno 腳位不夠，同時只能開一部分（pins.h 會檢查衝突，衝突時編譯失敗並告訴你哪兩個不能一起開）。
+// Mega 全部開 1。也可以在編譯參數用 -DENABLE_XXX=1 覆蓋（Wokwi、電腦測試用）。
+// 開發順序見 claude/Cross-Defuse-Arduino-開發規劃.md：② 倒數 → ③ 方向鈕＋點矩陣 → ④ 同步鎖 → ⑤ 按鈕 → ⑥ 拔線 → ⑦ 換 Mega → ⑧ 結尾 → ⑨ 摩斯
+#ifndef ENABLE_HEARTBEAT
+#define ENABLE_HEARTBEAT 1   // 板子上的 LED 依階段閃（確認韌體活著；Uno 開點矩陣時會自動關掉，因為 D13 被佔用）
+#endif
+#ifndef ENABLE_COUNTDOWN
+#define ENABLE_COUNTDOWN 0   // ② TM1637 倒數＋蜂鳴器
+#endif
+#ifndef ENABLE_LCD
+#define ENABLE_LCD 0   // ② 16×2 I2C LCD（序號、摩斯頻率、拉桿目標）
+#endif
+#ifndef ENABLE_STRIKE_LEDS
+#define ENABLE_STRIKE_LEDS 0   // ② 3 顆失誤燈
+#endif
+#ifndef ENABLE_DPAD
+#define ENABLE_DPAD 0   // ③ 4 顆方向鈕 → DIR
+#endif
+#ifndef ENABLE_MATRIX
+#define ENABLE_MATRIX 0   // ③ 8×8 點矩陣（MAX7219）
+#endif
+#ifndef ENABLE_SYNC
+#define ENABLE_SYNC 0   // ④ 同步鎖：旋鈕 → POT、LEVER → SG90
+#endif
+#ifndef ENABLE_BUTTON
+#define ENABLE_BUTTON 0   // ⑤ 大按鈕＋RGB 燈條
+#endif
+#ifndef ENABLE_WIRES
+#define ENABLE_WIRES 0   // ⑥ 拔線 5 條
+#endif
+#ifndef ENABLE_FINALE
+#define ENABLE_FINALE 0   // ⑧ 結尾：開蓋伺服馬達＋拆彈按鈕（只支援 Mega）
+#endif
+#ifndef ENABLE_MORSE
+#define ENABLE_MORSE 0   // ⑨ 摩斯 LED＋旋鈕＋送出鈕
+#endif
+
+// ---------- 通訊 ----------
+#define SERIAL_BAUD     115200
+#define LINE_BUF_SIZE   96      // 一行最多 95 字元＋結尾 '\0'（PROTOCOL 第 2 節）
+#define MAX_TOKENS      8       // 一行最多幾個逗號分隔的欄位（STATE 有 7 個）
+
+// ---------- 輸入 ----------
+#define DEBOUNCE_MS       20    // 按鈕防彈跳
+#define POT_SEND_DELTA    2     // 同步鎖旋鈕變化超過幾（0–100）才送 POT（PROTOCOL 4.6）
+#define KNOB_SMOOTH_SHIFT 2     // 旋鈕平滑：新值權重 1/2^n（2 → 1/4）
+
+// ---------- 遊戲 ----------
+#define MAX_STRIKES        3
+#define BUTTON_LONG_MS 1000    // 謎題規則：按住不到這麼久就放開＝短按（TAP），超過＝長按（HOLD）
+#define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
+#define LID_CLOSED_DEG     0    // 結尾：蓋子關著時開蓋伺服馬達的角度
+#define LID_OPEN_DEG       100  // 結尾：蓋子打開的角度（裝好後實測調整）
+#define FINAL_ARM_MS       800  // 結尾：開始開蓋後多久拆彈按鈕才生效（等蓋子打開）
+
+// ---------- 零件 ----------
+#define RGB_COMMON_ANODE   0    // RGB LED 共陽極填 1（共陽極是 LOW 才亮）
+#define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
+#define LCD_I2C_ADDR       0x27 // 常見 0x27 或 0x3F，不亮就換另一個
