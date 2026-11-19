@@ -82,3 +82,38 @@ def test_udp_receive_and_reply():
     finally:
         link.close()
         pc.close()
+
+
+def test_serial_lines_are_spaced():
+    """一次送很多行給 Arduino 時，每行之間至少隔 line_gap（repo 審查 #2）。"""
+    link = SerialLink("arduino", "socket://127.0.0.1:1", 115200, queue.Queue(), line_gap=0.005)
+
+    class FakeSer:
+        def __init__(self):
+            self.times = []
+            self.data = b""
+
+        def write(self, b):
+            self.times.append(time.monotonic())
+            self.data += b
+
+    fake = FakeSer()
+    link._ser = fake          # 不開真的序列埠，只測送出執行緒
+    link._writer.start()
+    try:
+        for i in range(10):
+            assert link.send(f"L{i}\n")
+        end = time.monotonic() + 3.0
+        while len(fake.times) < 10 and time.monotonic() < end:
+            time.sleep(0.01)
+        assert fake.data == b"".join(f"L{i}\n".encode() for i in range(10))  # 順序不變
+        gaps = [b - a for a, b in zip(fake.times, fake.times[1:])]
+        assert min(gaps) >= 0.004
+    finally:
+        link._stop.set()
+        link._writer.join(timeout=1.0)
+
+
+def test_serial_send_when_closed_returns_false():
+    link = SerialLink("arduino", "socket://127.0.0.1:1", 115200, queue.Queue())
+    assert link.send("HELLO\n") is False

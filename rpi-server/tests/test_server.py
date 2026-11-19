@@ -86,8 +86,8 @@ class FakeArduino:
         self.srv.close()
 
 
-@pytest.fixture
-def running():
+def start_server(game: dict | None = None, debug: bool = False):
+    """開一台真的 Server（UDP＋socket:// 假 Arduino），回傳 (srv, th, ard, pc_send, pc_recv, close)。"""
     pytest.importorskip("serial")
     ard = FakeArduino()
     pc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -96,8 +96,9 @@ def running():
     cfg = {
         "network": {"listen_port": 0, "pc_port": pc.getsockname()[1]},
         "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1}},
+        "game": game or {},
     }
-    srv = Server(cfg, None)
+    srv = Server(cfg, None, debug=debug)
     th = threading.Thread(target=srv.run, daemon=True)
     th.start()
     assert ard.ready.wait(3.0), "伺服器沒有跟假 Arduino 握手"
@@ -105,14 +106,27 @@ def running():
     def pc_send(data: bytes) -> None:
         pc.sendto(data, ("127.0.0.1", srv.udp.port))
 
-    def pc_recv() -> bytes:
-        return pc.recvfrom(256)[0]
+    def pc_recv(keep_state: bool = False) -> bytes:
+        """收下一個封包；握手後每 200 ms 會有 STATE，預設跳過。"""
+        while True:
+            data = pc.recvfrom(256)[0]
+            if keep_state or not data.startswith(b"STATE,"):
+                return data
 
-    yield srv, th, ard, pc_send, pc_recv
-    srv.stop()
-    th.join(timeout=2.0)
-    pc.close()
-    ard.close()
+    def close() -> None:
+        srv.stop()
+        th.join(timeout=2.0)
+        pc.close()
+        ard.close()
+
+    return srv, th, ard, pc_send, pc_recv, close
+
+
+@pytest.fixture
+def running():
+    *parts, close = start_server()
+    yield tuple(parts)
+    close()
 
 
 def assert_alive(th, pc_send, pc_recv):
@@ -182,3 +196,79 @@ def test_arduino_boot_hello_handshake(running):
         time.sleep(0.02)
     assert srv.game.arduino_ready                      # 序列埠握手完成
     assert_alive(th, pc_send, pc_recv)
+
+
+# ---------------------------------------------------------------------------
+# ② 遊戲流程（--debug 開局、倒數、失誤、seq、GAME_OVER、OVER 時補抓）
+# ---------------------------------------------------------------------------
+
+
+def recv_until(pc_recv, want: bytes, keep_state=False, limit=40) -> list[bytes]:
+    """一直收到 want 開頭的封包為止，回傳一路收到的封包。"""
+    got = []
+    for _ in range(limit):
+        data = pc_recv(keep_state)
+        got.append(data)
+        if data.startswith(want):
+            return got
+    raise AssertionError(f"沒收到 {want!r}：{got}")
+
+
+def test_full_round_over_sockets():
+    srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2}, debug=True)
+    try:
+        pc_send(b"HELLO\n")
+        assert pc_recv() == b"ACK,HELLO\n"
+        # 握手後就廣播 IDLE 的 STATE（PROTOCOL 4.3）
+        assert recv_until(pc_recv, b"STATE,", keep_state=True)[-1] == b"STATE,2,0,0,IDLE,0,0\n"
+        assert ard.wait_line("STATE,") == "STATE,2,0,0,IDLE,0,0"
+
+        pc_send(b"DEBUG,START\n")
+        assert pc_recv() == b"MODULES,15\n"
+        assert pc_recv() == b"GAME_START,2\n"
+        assert ard.wait_line("MODULES,") == "MODULES,15"
+        assert ard.wait_line("GAME_START,") == "GAME_START,2"
+
+        ard.send_raw(b"FAIL,1,BUTTON\r\n")
+        assert ard.wait_line("ACK,1") == "ACK,1"
+        assert ard.wait_line("STRIKE,") == "STRIKE,1"
+        ard.send_raw(b"FAIL,1,BUTTON\r\n")  # 同一個 seq 重送：只回 ACK
+        assert ard.wait_line("ACK,1") == "ACK,1"
+        time.sleep(0.2)
+        assert not any(line.startswith("STRIKE,") for line in ard.lines)
+        # PC 的 STATE 失誤數變成 1（socket 裡可能還排著失誤前的 STATE，往後找）
+        assert any(b",1,0,EXPLORE," in pc_recv(True) for _ in range(20))
+
+        # 2 秒到：GAME_OVER 對 PC 連送 3 次、Arduino 1 次
+        got = recv_until(pc_recv, b"GAME_OVER,", limit=200)
+        assert got[-1] == b"GAME_OVER,LOSE,TIME\n"
+        assert pc_recv() == b"GAME_OVER,LOSE,TIME\n"
+        assert pc_recv() == b"GAME_OVER,LOSE,TIME\n"
+        assert ard.wait_line("GAME_OVER,") == "GAME_OVER,LOSE,TIME"
+        # OVER 時 STATE 照常廣播，秒數停在 0
+        assert any(pc_recv(True) == b"STATE,0,1,0,OVER,0,0\n" for _ in range(20))
+
+        # Unity 漏收 GAME_OVER 時用 HELLO 補抓（PROTOCOL 4.1、4.3）
+        pc_send(b"HELLO\n")
+        assert [pc_recv() for _ in range(6)] == [
+            b"ACK,HELLO\n", b"MODULES,15\n", b"STAGE,OVER\n",
+            b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n"]
+        assert th.is_alive()
+    finally:
+        close()
+
+
+def test_bad_event_from_arduino_gets_err(running):
+    srv, th, ard, pc_send, pc_recv = running
+    ard.send_raw(b"FAIL,abc,BUTTON\r\n")  # 格式對、seq 不是整數：game.py 擋下 → ERR
+    assert ard.wait_line("ERR,") == "ERR,FAIL,abc,BUTTON"
+    assert_alive(th, pc_send, pc_recv)
+
+
+def test_debug_start_ignored_without_flag(running):
+    srv, th, ard, pc_send, pc_recv = running
+    pc_send(b"HELLO\n")
+    assert pc_recv() == b"ACK,HELLO\n"
+    pc_send(b"DEBUG,START\n")
+    time.sleep(0.3)
+    assert srv.game.stage == "IDLE"

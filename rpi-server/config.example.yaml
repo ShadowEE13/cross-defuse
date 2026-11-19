@@ -15,14 +15,18 @@ serial:
     port: socket://127.0.0.1:7000
     baudrate: 115200
     boot_wait_sec: 2.0     # 開埠後 Arduino 會自動重開機，等這麼久再送 HELLO
+    line_gap_ms: 5         # 連續送好幾行時，每行之間至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes）
   max78000:                # 選做：語音控制平台
     enabled: false
     port: /dev/serial/by-id/TODO
     baudrate: 115200
 
-game:                      # ② 起才會用到
-  time_limit_sec: 300      # 倒數時間（秒）
-  max_strikes: 3           # 失誤上限
+features:
+  morse: true              # 12/3 判斷點落後、砍掉摩斯碼時改 false（MODULES 會從 15 變 13）
+
+game:
+  time_limit_sec: 300      # 倒數時間（秒）；開局前 STATE 也送這個值
+  max_strikes: 3           # 失誤上限，滿了就 GAME_OVER,LOSE,STRIKES
   state_interval_ms: 200   # 對 PC 廣播 STATE 的週期
   arduino_state_interval_ms: 1000  # 對 Arduino 送 STATE 的週期
 

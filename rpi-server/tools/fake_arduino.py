@@ -6,10 +6,13 @@
     終端機 2：python server.py --arduino socket://127.0.0.1:7000
 
 - 收到 HELLO 會自動回 ACK,HELLO（握手）
-- 收到的每一行都會印出來（STATE 預設不印，加 --show-state 才印）
+- 收到的每一行都會印出來（STATE 只在內容改變時印，加 --show-state 全印）
 - 鍵盤輸入：
     w / a / s / d   送 DIR,UP / LEFT / DOWN / RIGHT
-    其他任何文字    原封不動送出，例如 POT,50、SOLVED,1,BUTTON
+    start／reset    DEBUG,START（開局）／DEBUG,RESET（回 IDLE）；伺服器要加 --debug
+    fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail BUTTON（失誤 +1）
+    solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
+    其他任何文字    原封不動送出，例如 POT,50、FAIL,1,BUTTON（手打 seq 可以測重送）
     q               結束
 """
 
@@ -20,12 +23,14 @@ import socket
 import sys
 import threading
 
+from keys import HELP, Keys, StateFilter  # 同一個資料夾的 tools/keys.py
+
 SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 
 
 class FakeArduino:
     def __init__(self, port: int, show_state: bool) -> None:
-        self.show_state = show_state
+        self.states = StateFilter(show_state)
         self.conn: socket.socket | None = None
         self.lock = threading.Lock()
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -62,7 +67,7 @@ class FakeArduino:
                 line = raw.decode("ascii", errors="replace").rstrip("\r")
                 if line == "HELLO":
                     self.send("ACK,HELLO")
-                if line.startswith("STATE") and not self.show_state:
+                if not self.states.should_print(line):
                     continue
                 print(f"  <- {line}")
         conn.close()
@@ -82,18 +87,19 @@ class FakeArduino:
 def main() -> None:
     ap = argparse.ArgumentParser(description="假 Arduino（給 server.py 用 socket:// 連線）")
     ap.add_argument("--port", type=int, default=7000)
-    ap.add_argument("--show-state", action="store_true", help="也印出 STATE")
+    ap.add_argument("--show-state", action="store_true", help="每一行 STATE 都印（預設只印有變化的）")
     args = ap.parse_args()
 
     fake = FakeArduino(args.port, args.show_state)
     threading.Thread(target=fake.accept_loop, daemon=True).start()
-    print("[fake_arduino] w/a/s/d＝方向鈕，其他文字直接送出，q 結束")
+    keys = Keys(SHORTCUTS)
+    print("[fake_arduino] w/a/s/d＝方向鈕；" + HELP)
     for text in sys.stdin:
         text = text.strip()
         if text == "q":
             break
         if text:
-            fake.send(SHORTCUTS.get(text, text))
+            fake.send(keys.translate(text))
     fake.srv.close()
 
 
