@@ -20,6 +20,10 @@
 
 static proto::LineReader reader;
 
+// loop() 一輪最久花了多少 µs（DUMP 印出後歸零）。要在約 5000 以下，見 config.h「通訊」。
+static uint32_t loopMaxUs = 0;
+static bool skipLoopMeasure = false;   // DUMP 那一輪自己印很多字，不算
+
 // 除錯用：在 Serial Monitor 輸入 DUMP，印出目前收到的狀態。
 // 這不是協定的一部分，樹莓派不會送。
 static void dumpState(uint32_t now) {
@@ -52,12 +56,19 @@ static void dumpState(uint32_t now) {
   Serial.print(' ');
   Serial.print(G.posY);
   Serial.print(F(",dropped="));
-  Serial.println(reader.dropped());
+  Serial.print(reader.dropped());
+  Serial.print(F(",loopmax_us="));
+  Serial.println(loopMaxUs);
+  loopMaxUs = 0;
+  skipLoopMeasure = true;
 }
 
 static void handleLine(char *line, uint32_t now) {
   proto::Msg msg;
-  if (!proto::split(line, msg)) {
+  bool ok = proto::split(line, msg);
+  // 收到 ERR 只當作除錯訊息，不回 ERR（PROTOCOL 第 2 節），不然兩端會互相回個不停
+  if (proto::is(msg.argv[0], PSTR("ERR"))) return;
+  if (!ok) {
     proto::sendErr(msg);   // 欄位太多：回傳前 MAX_TOKENS 個欄位
     return;
   }
@@ -84,8 +95,17 @@ void setup() {
 }
 
 void loop() {
+  uint32_t start = micros();
   uint32_t now = millis();
   readSerial(now);
-  modulesUpdate(now);
+  // 一行收到一半、或緩衝裡還有字元：這一輪不做慢的輸出（LCD、TM1637），先把資料收完
+  modulesUpdate(now, reader.receiving() || Serial.available() > 0);
   G.events = 0;   // 這一輪的事件，所有模組都看過了
+
+  uint32_t took = micros() - start;
+  if (skipLoopMeasure) {
+    skipLoopMeasure = false;
+  } else if (took > loopMaxUs) {
+    loopMaxUs = took;
+  }
 }

@@ -227,7 +227,7 @@ bool gameHandle(Msg &m, uint32_t now) {
   } else if (is(cmd, PSTR("STRIKE"))) {
     if (m.argc != 2 || !toInt(m.argv[1], 0, 9, a)) return false;
     G.strikes = (uint8_t)a;
-    G.events |= EV_STRIKE;   // 一定觸發：蜂鳴器每次 STRIKE 都要響
+    G.events |= EV_STRIKE | EV_STRIKE_ALERT;   // 每次 STRIKE 都要響
 
   } else if (is(cmd, PSTR("TRAP"))) {
     // TRAP,<x>,<y>,<毫秒>：尖刺球挑戰開始（PROTOCOL 4.5）

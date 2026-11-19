@@ -6,6 +6,6 @@ cd "$(dirname "$0")"
 mkdir -p build
 FW=../bomb_firmware
 g++ -std=gnu++11 -Wall -Wextra -Werror -I mock -I "$FW" \
-  test_firmware.cpp "$FW/protocol.cpp" "$FW/game_state.cpp" "$FW/input.cpp" "$FW/modules.cpp" \
+  test_firmware.cpp "$FW"/*.cpp \
   -o build/test_firmware
 ./build/test_firmware

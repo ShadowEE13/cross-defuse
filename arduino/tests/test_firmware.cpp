@@ -6,6 +6,10 @@
 
 // 把草稿碼本身編進來（setup／loop）
 #include "../bomb_firmware/bomb_firmware.ino"
+#include "panel_text.h"
+#include "sound.h"
+#include "TM1637Display.h"
+#include "LiquidCrystal_I2C.h"
 
 MockSerial Serial;
 namespace mock {
@@ -13,6 +17,15 @@ uint32_t now_ms = 0;
 uint8_t pin_mode[64];
 uint8_t pin_value[64];
 uint16_t analog_value[64];
+uint16_t tone_freq = 0;
+uint32_t tone_calls = 0;
+std::string tm_text;
+uint32_t tm_writes = 0;
+std::string lcd_rows[2];
+uint32_t lcd_writes = 0;
+uint8_t tm_segs[4];
+bool cost_on = false;
+uint32_t busy_us = 0;
 }
 
 static int failures = 0, checks = 0;
@@ -36,7 +49,11 @@ static std::string send(const std::string &line, const char *eol = "\n") {
 static void boot() {
   Serial.in.clear();
   Serial.out.clear();
+  Serial.wire.clear();
+  Serial.overruns = 0;
   mock::now_ms = 0;
+  mock::busy_us = 0;
+  mock::cost_on = false;
   setup();
 }
 
@@ -58,6 +75,13 @@ static void test_errors() {
   CHECK(send("A,1,2,3,4,5,6,7,8") == "ERR,A,1,2,3,4,5,6,7,8\r\n");   // 欄位太多，原文照樣回
   CHECK(send("CFG,LASER,3") == "");                 // 用不到的 CFG 忽略、不回 ERR
   CHECK(send("CFG") == "ERR,CFG\r\n");
+  // 收到 ERR 不回 ERR（PROTOCOL 第 2 節）：不管後面接什麼、欄位多少
+  CHECK(send("ERR") == "");
+  CHECK(send("ERR,FOO,1") == "");
+  CHECK(send("ERR,,X") == "");
+  CHECK(send("ERR,1,2,3,4,5,6,7,8,9") == "");       // 欄位太多也不回
+  CHECK(send("ERRX,1") == "ERR,ERRX,1\r\n");        // 只有剛好是 ERR 才忽略
+  CHECK(send("HELLO") == "ACK,HELLO\r\n");
 }
 
 static void test_line_length() {
@@ -243,6 +267,304 @@ static void test_knob() {
   CHECK(m.step(8) == 7);
 }
 
+
+// ================= ② 倒數、蜂鳴器、LCD =================
+// 前進到 t 毫秒，每 5 ms 跑一輪 loop
+static void runUntil(uint32_t t) {
+  while (mock::now_ms < t) {
+    mock::now_ms += 5;
+    loop();
+  }
+}
+
+static void sendAt(uint32_t t, const std::string &line) {
+  runUntil(t);
+  Serial.in += line + "\n";
+  loop();
+}
+
+static void test_panel_text() {
+  uint8_t d[4];
+  toMMSS(300, d);
+  CHECK(d[0] == 0 && d[1] == 5 && d[2] == 0 && d[3] == 0);
+  toMMSS(7000, d);
+  CHECK(d[0] == 9 && d[1] == 9 && d[2] == 5 && d[3] == 9);   // 上限 99:59
+  CHECK(mmssHasDigit(161, 1));    // 02:41
+  CHECK(mmssHasDigit(161, 4));
+  CHECK(mmssHasDigit(161, 0));
+  CHECK(!mmssHasDigit(161, 3));
+  char line[17];
+  formatLcdLine2(line, "4827");
+  CHECK(std::string(line) == "SERIAL 4827     ");
+  formatLcdLine2(line, "");
+  CHECK(std::string(line) == "SERIAL ----     ");
+  formatLcdLine2(line, "42");
+  CHECK(std::string(line) == "SERIAL 42--     ");
+  GameState g;
+  memset(&g, 0, sizeof g);
+  g.stage = Stage::IDLE;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "CROSS DEFUSE    ");
+  g.stage = Stage::EXPLORE;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "FIND THE CLUES  ");
+  formatLcdLine1(line, g, "FREQ 3.545 MHz");
+  CHECK(std::string(line) == "FREQ 3.545 MHz  ");
+  g.stage = Stage::SYNC;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "LEVER TARGET ?  ");
+  g.cfgMask = CFG_SYNC;
+  g.syncLeverTarget = 6;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "LEVER TARGET 6  ");
+  g.stage = Stage::DEFUSE;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "PULL ONE WIRE   ");
+  g.stage = Stage::UNLOCK;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "LEVER UNLOCKED  ");
+  g.stage = Stage::FINAL;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "PRESS THE BUTTON");
+  g.stage = Stage::OVER;
+  g.won = false;
+  formatLcdLine1(line, g, nullptr);
+  CHECK(std::string(line) == "BOOM            ");
+}
+
+static void test_countdown_and_sound() {
+  boot();
+  runUntil(200);                             // LCD 一輪只寫 2 個位元組，給它幾十輪寫完
+  CHECK(mock::tm_text == "----");
+  CHECK(mock::lcd_rows[0] == "CROSS DEFUSE    " && mock::lcd_rows[1] == "SERIAL ----     ");
+  CHECK(mock::pin_value[PIN_STRIKE_LED_1] == LOW && mock::pin_value[PIN_STRIKE_LED_2] == LOW &&
+        mock::pin_value[PIN_STRIKE_LED_3] == LOW);
+
+  sendAt(1000, "CFG,SERIAL,4827");
+  sendAt(1005, "CFG,SYNC,3,6");
+  sendAt(1010, "GAME_START,300");
+  runUntil(1035);                            // ---- → 05:00 要換 4 位數：一輪一位，4 輪
+  CHECK(mock::tm_text == "05:00");
+  runUntil(1300);
+  CHECK(mock::lcd_rows[0] == "FIND THE CLUES  " && mock::lcd_rows[1] == "SERIAL 4827     ");
+  uint32_t writes = mock::tm_writes;
+  runUntil(1900);
+  CHECK(mock::tm_writes == writes);          // 同一秒內不重畫
+  runUntil(2030);                            // 05:00 → 04:59 換 3 位數，3 輪
+  CHECK(mock::tm_text == "04:59");
+
+  // STATE 帶來新的失誤數：失誤燈亮一顆，但不響（只有 STRIKE 會響）
+  uint32_t calls = mock::tone_calls;
+  sendAt(3000, "STATE,297,1,0,EXPLORE,0,7");
+  runUntil(3100);
+  CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == LOW);
+  CHECK(mock::tone_calls == calls && mock::tone_freq == 0);
+
+  // STRIKE：響兩聲 800 Hz
+  sendAt(4000, "STRIKE,2");
+  CHECK(mock::tone_freq == 800);
+  runUntil(4130);
+  CHECK(mock::tone_freq == 0);               // 中間停頓
+  runUntil(4210);
+  CHECK(mock::tone_freq == 800);
+  runUntil(4400);
+  CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);
+  // 第 2 顆失誤燈：先快閃 0.6 秒再恆亮
+  bool sawOn = false, sawOff = false;
+  for (uint32_t t = 4410; t < 4590; t += 10) {
+    runUntil(t);
+    if (mock::pin_value[PIN_STRIKE_LED_2] == HIGH) sawOn = true; else sawOff = true;
+  }
+  CHECK(sawOn && sawOff);
+  runUntil(4700);
+  CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == HIGH &&
+        mock::pin_value[PIN_STRIKE_LED_3] == LOW);
+  CHECK(mock::lcd_rows[1] == "SERIAL 4827     ");
+
+  // 同步鎖階段：LCD 顯示拉桿目標
+  sendAt(5000, "STAGE,SYNC");
+  runUntil(5200);
+  CHECK(mock::lcd_rows[0] == "LEVER TARGET 6  ");
+
+  // 最後 10 秒每秒滴一聲
+  sendAt(6000, "STATE,11,2,7,DEFUSE,3,0");
+  runUntil(6200);
+  CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
+  CHECK(mock::tm_text == "00:11");
+  calls = mock::tone_calls;
+  runUntil(7010);
+  CHECK(mock::tm_text == "00:10" && mock::tone_calls == calls + 1);
+  runUntil(8010);
+  CHECK(mock::tone_calls == calls + 2);
+
+  // 拔對線：拉桿解鎖、開蓋各響一聲提示，LCD 換字，倒數照跑
+  sendAt(8200, "STAGE,UNLOCK");
+  CHECK(mock::tone_freq == 1319);
+  runUntil(8380);
+  CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
+  sendAt(8400, "STAGE,FINAL");
+  runUntil(8490);
+  CHECK(mock::lcd_rows[0] == "PRESS THE BUTTON" && mock::tm_text == "00:09");
+
+  // 爆炸：低音、倒數停住並閃爍
+  sendAt(8500, "GAME_OVER,LOSE,WIRE");
+  CHECK(mock::tone_freq == 220);
+  runUntil(8590);
+  CHECK(mock::lcd_rows[0] == "BOOM            ");
+  bool sawBlank = false, sawTime = false;
+  for (uint32_t t = 8600; t < 10600; t += 100) {
+    runUntil(t);
+    if (mock::tm_text.empty()) sawBlank = true;
+    if (mock::tm_text == "00:09") sawTime = true;
+  }
+  CHECK(sawBlank && sawTime);
+
+  // 新的一局贏了：上升音、倒數恆亮
+  sendAt(12000, "GAME_START,300");
+  sendAt(13000, "GAME_OVER,WIN,DEFUSED");
+  CHECK(mock::tone_freq == 1047);
+  runUntil(13090);
+  CHECK(mock::lcd_rows[0] == "DEFUSED         ");
+  std::string shown = mock::tm_text;
+  bool steady = true;
+  for (uint32_t t = 13100; t < 15000; t += 100) {
+    runUntil(t);
+    if (mock::tm_text != shown) steady = false;
+  }
+  CHECK(steady && shown == "04:59");
+}
+
+
+// IDLE 時樹莓派每秒送 STATE,300,0,0,IDLE,0,0（PROTOCOL 4.3）：開局前就顯示 05:00
+static void test_idle_state() {
+  boot();
+  runUntil(300);
+  CHECK(mock::tm_text == "----");                    // 還沒收到 STATE
+  sendAt(1000, "STATE,300,0,0,IDLE,0,0");
+  CHECK(G.stage == Stage::IDLE && G.timeLeft == 300 && G.posX == 0 && G.posY == 0);
+  runUntil(1100);
+  CHECK(mock::tm_text == "05:00");
+  CHECK(mock::lcd_rows[0] == "CROSS DEFUSE    " && mock::lcd_rows[1] == "SERIAL ----     ");
+  runUntil(5000);
+  CHECK(mock::tm_text == "05:00");                   // IDLE 不倒數
+  sendAt(5000, "STATE,180,0,0,IDLE,0,0");            // 樹莓派改了這局的長度
+  runUntil(5100);
+  CHECK(mock::tm_text == "03:00");
+  CHECK(Serial.out.find("ERR") == std::string::npos);
+  sendAt(6000, "GAME_START,180");
+  runUntil(7030);
+  CHECK(mock::tm_text == "02:59");
+}
+
+// 慢的輸出一輪只做一小段；一行收到一半時不做
+static void test_slow_output_slot() {
+  boot();
+  runUntil(300);
+  // 一行完整的 GAME_START，後面緊接著半行 STATE：這一輪收完 GAME_START，但下一行收到一半，不能寫 TM1637／LCD
+  uint32_t tm0 = mock::tm_writes, lcd0 = mock::lcd_writes;
+  Serial.in += "GAME_START,300\nSTATE,29";
+  mock::now_ms += 5;
+  loop();
+  CHECK(G.stage == Stage::EXPLORE);
+  CHECK(mock::tm_writes == tm0 && mock::lcd_writes == lcd0);
+  Serial.in += "9,0,0,EXPLORE,0,0\n";
+  mock::now_ms += 5;
+  loop();
+  CHECK(G.timeLeft == 299);
+  CHECK(mock::tm_writes == tm0 + 1 && mock::lcd_writes == lcd0);   // 這一輪給倒數寫一位，LCD 等下一輪
+  // 之後每輪：TM1637 最多一位；TM1637 有寫的那一輪 LCD 不寫；LCD 一輪最多 LCD_BYTES_PER_SLOT 個字
+  bool lcdMoved = false;
+  for (int i = 0; i < 40; ++i) {
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes;
+    mock::now_ms += 5;
+    loop();
+    CHECK(mock::tm_writes - t <= 1);
+    CHECK(mock::lcd_writes - l <= LCD_BYTES_PER_SLOT);
+    if (mock::tm_writes != t) CHECK(mock::lcd_writes == l);
+    if (mock::lcd_writes != l) lcdMoved = true;
+  }
+  CHECK(lcdMoved && mock::tm_text == "04:59" && mock::lcd_rows[0] == "FIND THE CLUES  ");
+}
+
+// 照 115200 baud 的速度把一大串資料送上線（中間不留空檔，比樹莓派實際送的還密），
+// 假的 LCD／TM1637 照估計值花時間：硬體接收緩衝（64 bytes）不能滿，DUMP 的 loopmax_us 要在 5000 以下。
+static void runWireUntil(uint32_t until_us) {
+  while (micros() < until_us) {
+    mock::busy_us += 100;   // 沒事做的一輪 loop 也要花一點時間
+    loop();
+  }
+}
+
+static void test_loop_budget_on_wire() {
+  boot();
+  mock::cost_on = true;
+  uint16_t dropped0 = reader.dropped();   // reader 是整個測試共用的，前面的測試丟過行
+  const char *setupLines[] = {"STATE,300,0,0,IDLE,0,0", "MODULES,15", "CFG,SERIAL,4827", "CFG,BUTTON,HOLD,R,1",
+                              "CFG,MORSE,SLOT,4", "CFG,SYNC,3,6", "CFG,WIRES,2", MAP88, "POS,3,7",
+                              "GAME_START,300", "STATE,300,0,0,EXPLORE,3,7"};
+  std::string burst;
+  for (const char *l : setupLines) burst += std::string(l) + "\n";
+  CHECK(burst.size() > 200);
+  uint32_t t = Serial.sendOnWire(burst, micros() + 10000);
+  runWireUntil(t + 50000);
+  CHECK(G.stage == Stage::EXPLORE && G.mapValid && G.posX == 3 && G.posY == 7);
+  CHECK(G.cfgMask == (CFG_SERIAL | CFG_BUTTON | CFG_MORSE | CFG_SYNC | CFG_WIRES));
+
+  // 接著 4 秒內，每 173 ms 補送一次整局資料（像 HELLO 補送），階段在 EXPLORE／SYNC 間切換讓 LCD 一直重寫，
+  // 倒數每秒換字：慢的輸出和進來的資料一定會撞在一起
+  uint32_t start = micros();
+  for (int k = 0; k < 23; ++k) {
+    const char *stage = (k % 2) ? "SYNC" : "EXPLORE";
+    std::string b = "MODULES,15\nCFG,SERIAL,4827\nCFG,BUTTON,HOLD,R,1\nCFG,MORSE,SLOT,4\nCFG,SYNC,3,6\nCFG,WIRES,2\n" +
+                    std::string(MAP88) + "\nPOS,3,7\nSTAGE," + stage + "\nSTATE,290,0,0," + stage + ",3,7\n";
+    uint32_t at = start + (uint32_t)k * 173000u;
+    runWireUntil(at);
+    Serial.sendOnWire(b, micros());
+  }
+  runWireUntil(micros() + 400000);
+  CHECK(Serial.overruns == 0);                     // 硬體接收緩衝沒有滿過
+  CHECK(reader.dropped() == dropped0);
+  CHECK(Serial.out.find("ERR") == std::string::npos);
+  CHECK(G.stage == Stage::EXPLORE || G.stage == Stage::SYNC);
+  CHECK(mock::lcd_rows[1] == "SERIAL 4827     ");
+
+  // 安靜下來後問 DUMP：loop 最長多久
+  Serial.out.clear();
+  Serial.in += "DUMP\n";
+  loop();
+  size_t p = Serial.out.find("loopmax_us=");
+  CHECK(p != std::string::npos);
+  long maxUs = p == std::string::npos ? -1 : atol(Serial.out.c_str() + p + 11);
+  std::printf("  loopmax_us=%ld（模擬：TM1637 bit delay %d µs、LCD 一輪 %d 個位元組）\n", maxUs, TM1637_BIT_DELAY_US,
+              LCD_BYTES_PER_SLOT);
+  CHECK(maxUs > 0 && maxUs <= 5000);
+  // DUMP 之後歸零，DUMP 那一輪不算
+  Serial.out.clear();
+  Serial.in += "DUMP\n";
+  loop();
+  p = Serial.out.find("loopmax_us=");
+  CHECK(p != std::string::npos && atol(Serial.out.c_str() + p + 11) < 1000);
+  mock::cost_on = false;
+}
+
+static void test_strike_leds_lost() {
+  boot();
+  mock::now_ms = 1000;
+  send("GAME_START,300");
+  send("STRIKE,1");
+  send("STRIKE,2");
+  send("STRIKE,3");
+  send("GAME_OVER,LOSE,STRIKES");
+  bool allOn = false, allOff = false;
+  for (uint32_t t = 1100; t < 2000; t += 50) {
+    runUntil(t);
+    bool a = mock::pin_value[PIN_STRIKE_LED_1], b = mock::pin_value[PIN_STRIKE_LED_2], c = mock::pin_value[PIN_STRIKE_LED_3];
+    CHECK(a == b && b == c);                        // 3 顆同步
+    if (a) allOn = true; else allOff = true;
+  }
+  CHECK(allOn && allOff);
+}
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -253,6 +575,12 @@ int main() {
   test_send_events();
   test_debounce();
   test_knob();
+  test_panel_text();
+  test_countdown_and_sound();
+  test_strike_leds_lost();
+  test_idle_state();
+  test_slow_output_slot();
+  test_loop_budget_on_wire();
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

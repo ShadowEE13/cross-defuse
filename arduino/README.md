@@ -18,8 +18,8 @@ Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所
 
 | Library | 作者 | 版本 | 用途 | 哪一步開始用 |
 |---|---|---|---|---|
-| TM1637 | Avishay Orpaz | TODO | 七段顯示器倒數（`TM1637Display`） | ② 倒數 |
-| LiquidCrystal I2C | Frank de Brabander | TODO | 16×2 LCD | ② 倒數 |
+| TM1637 | Avishay Orpaz | 1.2.0（要 1.2.0 以上：建構子才能傳 bit delay） | 七段顯示器倒數（`TM1637Display`） | ② 倒數 |
+| LiquidCrystal I2C | Frank de Brabander | 1.1.2 | 16×2 LCD | ② 倒數 |
 | LedControl | Eberhard Fahle | TODO | 8×8 點矩陣（MAX7219） | ③ 點矩陣 |
 | Servo | Arduino（內建） | — | SG90 同步鎖指針 | ④ 同步鎖 |
 
@@ -27,7 +27,7 @@ Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所
 
 1. 用 USB 把 Arduino 接到電腦
 2. Arduino IDE 開啟 `bomb_firmware/bomb_firmware.ino`
-3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）
+3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）和失誤燈（`ENABLE_STRIKE_LEDS`），倒數和 LCD 要先裝好它們的 library；還沒接的改成 `0`，就不用裝
 4. Tools → Board 選 **Arduino Mega or Mega 2560**（Uno 階段選 Arduino Uno），Port 選對應的序列埠
 5. Upload
 6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：`python server.py --arduino COM5`）
@@ -47,9 +47,30 @@ GAME_START,300
 STATE,287,1,0,EXPLORE,3,7
 DUMP                        → 印出 Arduino 目前存的狀態（除錯用，不在協定裡）
 FOO                         → ERR,FOO
+ERR,FOO                     → （沒有回應：收到 ERR 不回 ERR）
 ```
 
 開發板上的 LED（心跳燈）：`IDLE` 慢閃、遊戲中快閃、`OVER` 恆亮。
+
+接了倒數模組、LCD 和失誤燈之後，照上面送完會看到：
+
+- TM1637：開機顯示 `----`；收到開局前的 `STATE,300,0,0,IDLE,0,0`（樹莓派握手後每秒送）就顯示 `05:00` 但不倒數；`GAME_START,300` 後開始倒數，`STATE` 會把它校正回樹莓派的秒數；倒數一直跑到 `FINAL`，最後 10 秒每秒滴一聲。
+- 失誤燈：`STRIKE,1` 亮一顆（新亮的先快閃一下）；`GAME_OVER,LOSE,STRIKES` 時 3 顆一起閃。
+- 蜂鳴器：`STRIKE,1` 響兩聲；`STAGE,UNLOCK`、`STAGE,FINAL` 各響一聲提示；`GAME_OVER,WIN,DEFUSED` 上升音、`GAME_OVER,LOSE,TIME` 低音（輸了倒數會閃）。
+- LCD：第 1 行依階段顯示（`CROSS DEFUSE`、`FIND THE CLUES`、`LEVER TARGET 6`、`PULL ONE WIRE`、`LEVER UNLOCKED`、`PRESS THE BUTTON`、`DEFUSED`／`BOOM`），第 2 行 `SERIAL 4827`。試 `STAGE,SYNC` 前先送 `CFG,SYNC,3,6`。
+- LCD 不亮或亂碼：先轉 I2C 轉接板上的可變電阻調對比；還是不行就把 `config.h` 的 `LCD_I2C_ADDR` 從 `0x27` 改成 `0x3F`。
+- LCD 換字時會看到字一個一個出來（整行大約 0.1 秒）：這是故意的，見下面「loop() 一輪的時間」。
+- TM1637 亂碼或少段：把 `config.h` 的 `TM1637_BIT_DELAY_US` 從 20 調大（例如 50），再用 `DUMP` 確認 `loopmax_us`。
+
+### loop() 一輪的時間（DUMP 的 `loopmax_us`）
+
+Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 個字元，所以樹莓派連續送資料時（開局資料、補送整局，一次 200 多 bytes），`loop()` 每一輪都要在約 5.5 ms 內回來讀，不然後面的字元會被丟掉（症狀：點矩陣沒地圖、少一行 `CFG`、回 `ERR` 一行亂掉的字）。LCD（I2C，送一個字約 1.5 ms）和 TM1637（bit-bang）是最慢的，所以：
+
+- 兩個都只寫有變的地方；一輪 `loop()` 只給一次「慢的輸出」機會（`modules.h` 的 `slowOutputTake()`）：TM1637 一次寫一位數、LCD 一次最多 `LCD_BYTES_PER_SLOT`（2）個位元組，剩下的下一輪再寫。
+- 正在收一行（收到一半，或緩衝裡還有字元）時，這一輪不做慢的輸出，先把資料收完。
+- `DUMP` 會印出 `loopmax_us=`：上次 `DUMP` 之後最慢的一輪花了幾 µs（印完歸零，`DUMP` 自己那一輪不算）。接上 LCD、TM1637 後，跑一局再 `DUMP`，**要在 5000 以下**。
+- 之後的模組如果有一次要好幾毫秒的輸出（例如點矩陣整片重畫），也照這個做法。
+- 電腦上的測試會模擬這件事：照 115200 baud 的速度送一大串資料、假的 LCD／TM1637 照估計值花時間，檢查接收緩衝沒有滿過、`loopmax_us` 在 5000 以下。
 
 ## 程式結構
 
@@ -61,13 +82,19 @@ FOO                         → ERR,FOO
 | `protocol.h/.cpp` | 收行（緩衝 96 bytes，超過 95 字元整行丟掉）、拆逗號、送 `HELLO`／`ERR`／`SOLVED`／`FAIL`／`DIR`／`POT` |
 | `game_state.h/.cpp` | 解析樹莓派送來的每一種指令，存成全域的 `G`（階段、倒數、失誤、序號、各模組的 `CFG`、地圖、平台位置），格式錯就回 `ERR` |
 | `input.h/.cpp` | `DebouncedInput`（按鈕、拔線防彈跳）、`Knob`（旋鈕平滑、0–100、分檔＋遲滯） |
-| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡；目前只有心跳燈範例 |
+| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、倒數、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
+| `strike_leds.h/.cpp` | ② 3 顆失誤燈（`ENABLE_STRIKE_LEDS`） |
+| `countdown.h/.cpp` | ② TM1637 倒數（只寫有變的位數，一輪一位）、依事件放音效（`ENABLE_COUNTDOWN`） |
+| `sound.h/.cpp` | 無源蜂鳴器的非阻塞音效（失誤、滴答、階段提示、拆彈成功、爆炸），音高和長度在檔案開頭改 |
+| `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 2 個位元組（`ENABLE_LCD`） |
+| `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 
 ### 加一個模組的方式
 
 1. 新增 `xxx.h`／`xxx.cpp`，提供 `xxxBegin()` 和 `xxxUpdate(uint32_t now)`。
 2. `xxxUpdate()` 裡讀 `G` 的欄位、看 `G.events`（這一輪剛收到的訊息，例如 `EV_STAGE`、`EV_STRIKE`、`EV_MAP`）決定要做什麼；要回報就呼叫 `proto::sendSolved(MOD_NAME_BUTTON)` 等函式。**不要改 `G`**，狀態只有樹莓派能改。
 3. 在 `modules.cpp` 用 `#if ENABLE_XXX` 把兩個函式接上。
+   一次要好幾毫秒的輸出，先 `slowOutputTake()` 拿到這一輪的機會、只做一小段（見上面「loop() 一輪的時間」）。
 4. 在 `config.h` 打開 `ENABLE_XXX`，腳位寫進 `pins.h`（Mega、Uno 兩組都要寫）。
 
 ## 腳位
@@ -102,7 +129,7 @@ FOO                         → ERR,FOO
 
 ## 在電腦上跑測試（選用）
 
-協定解析和防彈跳可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）：
+協定解析、防彈跳、倒數／LCD 的顯示內容和 `loop()` 時間可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）：
 
 ```bash
 bash arduino/tests/run.sh      # 在 repo 根目錄執行
