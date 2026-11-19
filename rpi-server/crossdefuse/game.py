@@ -68,6 +68,14 @@ class Game:
             out += self._update_phase()
             return out
 
+        if source == ARDUINO and msg.cmd == "HELLO":
+            # Arduino 開機（setup() 結束）時會主動送 HELLO（PROTOCOL v0.3 4.1），
+            # 收到就回 ACK,HELLO。開埠時 Arduino 會重開機，所以每次連上都會收到一次。
+            # 遊戲中收到時要補送整局資料、清掉 seq 紀錄：② 起才有遊戲狀態，到時再加。
+            log.info("Arduino 送來 HELLO（開機或重開機），回 ACK,HELLO")
+            out.append(Outbound(ARDUINO, format_msg("ACK", "HELLO")))
+            return out
+
         if msg.cmd == "ERR":
             log.warning("%s 回報看不懂：%s", source, ",".join(msg.args))
             return out

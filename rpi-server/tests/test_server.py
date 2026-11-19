@@ -29,7 +29,8 @@ def test_err_line_keeps_only_printable_ascii():
 
 
 class FakeArduino:
-    """最陽春的假 Arduino：收到 HELLO 回 ACK,HELLO，其他收到的行存起來。"""
+    """最陽春的假 Arduino：連上時像真的 Arduino ① 一樣先送開機的 HELLO；
+    收到 HELLO 回 ACK,HELLO，其他收到的行存起來。"""
 
     def __init__(self) -> None:
         self.srv = socket.socket()
@@ -44,6 +45,10 @@ class FakeArduino:
     def _run(self) -> None:
         conn, _ = self.srv.accept()
         self.conn = conn
+        # 開埠時 Arduino 重開機，bootloader 跑完、setup() 結束才送 HELLO（實際約 1–2 秒）。
+        # 不能一連上就送：pyserial 開 socket:// 時會清掉輸入緩衝，太早送的會被丟掉
+        time.sleep(0.3)
+        conn.sendall(b"HELLO\r\n")
         buf = b""
         while True:
             try:
@@ -163,4 +168,17 @@ def test_exception_in_game_does_not_stop_server(running):
     srv.game.handle = handle
     pc_send(b"BOOM\n")
     time.sleep(0.1)
+    assert_alive(th, pc_send, pc_recv)
+
+
+def test_arduino_boot_hello_handshake(running):
+    """兩個方向的握手都要完成（PR #10 review）：
+    Arduino 開機送 HELLO → 樹莓派回 ACK,HELLO；樹莓派送 HELLO → Arduino 回 ACK,HELLO。"""
+    srv, th, ard, pc_send, pc_recv = running
+    assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"   # 樹莓派回了 Arduino 的開機 HELLO
+    assert ard.ready.is_set()                          # 樹莓派也送了自己的 HELLO
+    end = time.monotonic() + 3.0
+    while not srv.game.arduino_ready and time.monotonic() < end:
+        time.sleep(0.02)
+    assert srv.game.arduino_ready                      # 序列埠握手完成
     assert_alive(th, pc_send, pc_recv)

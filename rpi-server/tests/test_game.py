@@ -36,3 +36,11 @@ def test_err_and_unknown_do_not_reply():
     g = Game()
     assert g.handle(ARDUINO, parse_line("ERR,STATE,1,2,3"), 0.0) == []
     assert g.handle(ARDUINO, parse_line("DIR,UP"), 0.0) == []
+
+
+def test_arduino_boot_hello_gets_ack():
+    # Arduino 開機時主動送 HELLO（PROTOCOL v0.3 4.1），樹莓派要回 ACK,HELLO
+    g = Game()
+    assert g.handle(ARDUINO, parse_line("HELLO"), 0.0) == [Outbound(ARDUINO, "ACK,HELLO\n")]
+    # 握手狀態仍以序列埠那邊的 ACK,HELLO（LinkStatus）為準，這裡不改
+    assert not g.arduino_ready
