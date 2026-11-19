@@ -1,0 +1,184 @@
+"""伺服器整體測試：收到非 ASCII、亂碼或處理時出錯，都要回 ERR 並繼續執行。
+
+用本機 socket 假裝 PC（UDP）和 Arduino（TCP，伺服器用 socket:// 連），不需要硬體。
+"""
+
+import socket
+import threading
+import time
+
+import pytest
+
+from server import Server, err_line
+
+
+def test_err_line_keeps_only_printable_ascii():
+    assert err_line("foo") == "ERR,foo\n"
+    assert err_line("BAD LINE\r\n") == "ERR,BAD_LINE\n"
+    assert err_line("中文") == "ERR,??\n"
+    assert err_line("��X\x00") == "ERR,??X?\n"
+    assert err_line("") == "ERR,_\n"
+    assert len(err_line("A" * 200)) == len("ERR,") + 64 + 1
+    line = err_line("DIR,上,é\t\x7f")
+    assert line.isascii() and all(32 < ord(c) < 127 for c in line.rstrip("\n"))
+
+
+# ---------------------------------------------------------------------------
+# 以下需要 pyserial（伺服器用它的 socket:// 連假 Arduino）
+# ---------------------------------------------------------------------------
+
+
+class FakeArduino:
+    """最陽春的假 Arduino：連上時像真的 Arduino ① 一樣先送開機的 HELLO；
+    收到 HELLO 回 ACK,HELLO，其他收到的行存起來。"""
+
+    def __init__(self) -> None:
+        self.srv = socket.socket()
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self.conn: socket.socket | None = None
+        self.lines: list[str] = []
+        self.ready = threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        conn, _ = self.srv.accept()
+        self.conn = conn
+        # 開埠時 Arduino 重開機，bootloader 跑完、setup() 結束才送 HELLO（實際約 1–2 秒）。
+        # 不能一連上就送：pyserial 開 socket:// 時會清掉輸入緩衝，太早送的會被丟掉
+        time.sleep(0.3)
+        conn.sendall(b"HELLO\r\n")
+        buf = b""
+        while True:
+            try:
+                data = conn.recv(256)
+            except OSError:
+                return
+            if not data:
+                return
+            buf += data
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                line = raw.decode("latin-1")
+                if line == "HELLO":
+                    conn.sendall(b"ACK,HELLO\r\n")
+                    self.ready.set()
+                else:
+                    self.lines.append(line)
+
+    def send_raw(self, data: bytes) -> None:
+        assert self.conn is not None
+        self.conn.sendall(data)
+
+    def wait_line(self, prefix: str, timeout: float = 3.0) -> str:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            for i, line in enumerate(self.lines):
+                if line.startswith(prefix):
+                    return self.lines.pop(i)
+            time.sleep(0.02)
+        raise AssertionError(f"{timeout} 秒內 Arduino 沒收到 {prefix}…（收到：{self.lines}）")
+
+    def close(self) -> None:
+        if self.conn:
+            self.conn.close()
+        self.srv.close()
+
+
+@pytest.fixture
+def running():
+    pytest.importorskip("serial")
+    ard = FakeArduino()
+    pc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    pc.bind(("127.0.0.1", 0))
+    pc.settimeout(3.0)
+    cfg = {
+        "network": {"listen_port": 0, "pc_port": pc.getsockname()[1]},
+        "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1}},
+    }
+    srv = Server(cfg, None)
+    th = threading.Thread(target=srv.run, daemon=True)
+    th.start()
+    assert ard.ready.wait(3.0), "伺服器沒有跟假 Arduino 握手"
+
+    def pc_send(data: bytes) -> None:
+        pc.sendto(data, ("127.0.0.1", srv.udp.port))
+
+    def pc_recv() -> bytes:
+        return pc.recvfrom(256)[0]
+
+    yield srv, th, ard, pc_send, pc_recv
+    srv.stop()
+    th.join(timeout=2.0)
+    pc.close()
+    ard.close()
+
+
+def assert_alive(th, pc_send, pc_recv):
+    """伺服器還活著：主迴圈還在跑，而且 HELLO 還會回 ACK,HELLO。"""
+    assert th.is_alive()
+    pc_send(b"HELLO\n")
+    assert pc_recv() == b"ACK,HELLO\n"
+
+
+def test_udp_non_ascii_gets_err_and_server_survives(running):
+    srv, th, ard, pc_send, pc_recv = running
+    pc_send(b"HELLO\n")
+    assert pc_recv() == b"ACK,HELLO\n"
+
+    pc_send("中文\n".encode("utf-8"))  # Unity 用 Encoding.UTF8 送錯字
+    reply = pc_recv()
+    assert reply.startswith(b"ERR,?") and reply.isascii()
+
+    pc_send("DIR,上\n".encode("utf-8"))  # 指令對、參數是中文
+    reply = pc_recv()
+    assert reply.startswith(b"ERR,DIR,?") and reply.isascii()
+
+    pc_send(b"\xff\xfe\x80\n")  # 純亂碼位元組
+    assert pc_recv() == b"ERR,???\n"
+
+    assert_alive(th, pc_send, pc_recv)
+
+
+def test_serial_garbage_gets_err_and_server_survives(running):
+    srv, th, ard, pc_send, pc_recv = running
+    # Arduino 開埠重開機、鮑率不對時常見的亂碼
+    ard.send_raw(b"\xff\xfe\x00\x80\r\n")
+    assert ard.wait_line("ERR,") == "ERR,????"
+    ard.send_raw("中文\r\n".encode("utf-8"))
+    line = ard.wait_line("ERR,")
+    assert line.startswith("ERR,?") and line.isascii()
+
+    ard.send_raw(b"foo\r\n")  # 序列埠這條也還正常
+    assert ard.wait_line("ERR,") == "ERR,foo"
+
+    assert_alive(th, pc_send, pc_recv)
+
+
+def test_exception_in_game_does_not_stop_server(running):
+    srv, th, ard, pc_send, pc_recv = running
+    original = srv.game.handle
+
+    def handle(source, msg, now):
+        if msg.cmd == "BOOM":
+            raise RuntimeError("模擬 game.py 裡沒想到的錯誤")
+        return original(source, msg, now)
+
+    srv.game.handle = handle
+    pc_send(b"BOOM\n")
+    time.sleep(0.1)
+    assert_alive(th, pc_send, pc_recv)
+
+
+def test_arduino_boot_hello_handshake(running):
+    """兩個方向的握手都要完成（PR #10 review）：
+    Arduino 開機送 HELLO → 樹莓派回 ACK,HELLO；樹莓派送 HELLO → Arduino 回 ACK,HELLO。"""
+    srv, th, ard, pc_send, pc_recv = running
+    assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"   # 樹莓派回了 Arduino 的開機 HELLO
+    assert ard.ready.is_set()                          # 樹莓派也送了自己的 HELLO
+    end = time.monotonic() + 3.0
+    while not srv.game.arduino_ready and time.monotonic() < end:
+        time.sleep(0.02)
+    assert srv.game.arduino_ready                      # 序列埠握手完成
+    assert_alive(th, pc_send, pc_recv)
