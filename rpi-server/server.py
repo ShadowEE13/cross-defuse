@@ -4,6 +4,7 @@
     python server.py                                   # 讀 config.yaml
     python server.py --arduino socket://127.0.0.1:7000 # 接 tools/fake_arduino.py
     python server.py --log-level DEBUG                 # 連 STATE、POT、LEVER 都印出來
+    python server.py --debug                           # 接受 DEBUG,START／DEBUG,RESET（測試開局用）
 
 指令格式見 protocol/PROTOCOL.md；架構說明見 rpi-server/README.md。
 """
@@ -22,7 +23,7 @@ from pathlib import Path
 import yaml
 
 from crossdefuse import __version__
-from crossdefuse.game import ARDUINO, MAX78000, PC, Game, Outbound
+from crossdefuse.game import ARDUINO, MAX78000, PC, Game, GameConfig, Outbound
 from crossdefuse.links import LinkStatus, Received, SerialLink, UdpLink
 from crossdefuse.protocol import ProtocolError, parse_line
 
@@ -85,10 +86,10 @@ def err_line(raw: str) -> str:
 
 
 class Server:
-    def __init__(self, cfg: dict, arduino_url: str | None) -> None:
+    def __init__(self, cfg: dict, arduino_url: str | None, debug: bool = False) -> None:
         self.events: queue.Queue = queue.Queue()
         self._stop = threading.Event()
-        self.game = Game(cfg.get("game", {}))
+        self.game = Game(GameConfig.from_config(cfg, debug=debug))
 
         net = cfg.get("network", {})
         self.udp = UdpLink(PC, int(net.get("listen_port", 5005)), int(net.get("pc_port", 5006)),
@@ -103,6 +104,7 @@ class Server:
         self.serials[ARDUINO] = SerialLink(
             ARDUINO, url, int(ard.get("baudrate", 115200)), self.events,
             boot_wait=float(ard.get("boot_wait_sec", 2.0)),
+            line_gap=float(ard.get("line_gap_ms", 5)) / 1000.0,
         )
         mx = ser_cfg.get("max78000", {})
         if mx.get("enabled", False):
@@ -168,19 +170,23 @@ class Server:
 
         try:
             msg = parse_line(ev.line)
+            if msg is None:
+                return []
+            if ev.source == PC and msg.cmd == "HELLO" and ev.addr is not None:
+                self.udp.set_peer(ev.addr[0])
+            # game.py 發現參數不對（例如 seq 不是整數、不認得的模組）也丟 ProtocolError
+            return self.game.handle(ev.source, msg, now)
         except ProtocolError as exc:
             log.warning("%s 送來無法解析的行（%s）：%r", ev.source, exc, ev.line)
-            if ev.source == PC and ev.addr is not None:
-                self.udp.reply(ev.addr, err_line(ev.line))
-            elif ev.source in self.serials:
-                self.serials[ev.source].send(err_line(ev.line))
-            return []
-        if msg is None:
+            self._reply_err(ev)
             return []
 
-        if ev.source == PC and msg.cmd == "HELLO" and ev.addr is not None:
-            self.udp.set_peer(ev.addr[0])
-        return self.game.handle(ev.source, msg, now)
+    def _reply_err(self, ev: Received) -> None:
+        """回覆 ERR,<原始內容> 給送來的那一端（PROTOCOL 第 2 節）。"""
+        if ev.source == PC and ev.addr is not None:
+            self.udp.reply(ev.addr, err_line(ev.line))
+        elif ev.source in self.serials:
+            self.serials[ev.source].send(err_line(ev.line))
 
     def dispatch(self, out: list[Outbound]) -> None:
         for o in out:
@@ -203,6 +209,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--config", help="設定檔路徑（預設 config.yaml，沒有就用 config.example.yaml）")
     ap.add_argument("--arduino", help="覆蓋 serial.arduino.port，例如 COM5 或 socket://127.0.0.1:7000")
     ap.add_argument("--log-level", default=None, help="終端機顯示的等級：DEBUG／INFO／WARNING")
+    ap.add_argument("--debug", action="store_true",
+                    help="接受除錯指令 DEBUG,START（開局）、DEBUG,RESET（回 IDLE）；不在協定裡，正式 demo 不要加")
     args = ap.parse_args(argv)
 
     cfg, cfg_path = load_config(args.config)
@@ -212,7 +220,9 @@ def main(argv: list[str] | None = None) -> None:
     log.info("Cross Defuse server v%s｜設定檔 %s｜log 檔 %s",
              __version__, cfg_path.name, log_file)
 
-    Server(cfg, args.arduino).run()
+    if args.debug:
+        log.warning("除錯模式：收到 DEBUG,START 開局、DEBUG,RESET 回 IDLE（任何一端送都可以）")
+    Server(cfg, args.arduino, debug=args.debug).run()
 
 
 if __name__ == "__main__":

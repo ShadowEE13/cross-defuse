@@ -152,6 +152,12 @@ class SerialLink:
 
     handshake=True 時：開埠後等 boot_wait 秒（Arduino 開埠會自動重開機），
     每 hello_interval 秒送一次 HELLO，收到 ACK,HELLO 才算連上（PROTOCOL 4.1）。
+
+    送出：send() 只把一行放進佇列，由送出執行緒依序寫出，**每行之間至少隔
+    line_gap 秒**。Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 約每 ms
+    進 11.5 個字元；樹莓派一次送一大串（開局資料、HELLO 後補送整局）時，
+    Arduino 的 loop() 只要一輪慢一點就會掉字。每行隔幾 ms，Arduino 每一輪
+    只要收一行。（repo 審查 2026-11-19 #2）
     """
 
     def __init__(
@@ -164,6 +170,7 @@ class SerialLink:
         boot_wait: float = 2.0,
         hello_interval: float = 1.0,
         reconnect_interval: float = 1.0,
+        line_gap: float = 0.0,
     ) -> None:
         import serial  # pyserial；放在這裡，讓沒裝 pyserial 也能跑其他測試
 
@@ -175,32 +182,63 @@ class SerialLink:
         self.boot_wait = boot_wait
         self.hello_interval = hello_interval
         self.reconnect_interval = reconnect_interval
+        self.line_gap = line_gap
         self.ready = False
         self._events = events
         self._ser = None
-        self._write_lock = threading.Lock()
+        self._outq: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"serial-{name}", daemon=True)
+        self._writer = threading.Thread(target=self._write_loop, name=f"serial-{name}-tx",
+                                        daemon=True)
 
     def start(self) -> None:
         self._thread.start()
+        self._writer.start()
 
     def send(self, line: str) -> bool:
-        ser = self._ser
-        if ser is None:
+        """放進送出佇列；序列埠沒開時回傳 False（丟掉）。"""
+        if self._ser is None:
             return False
-        try:
-            with self._write_lock:
-                ser.write(line.encode("ascii", errors="replace"))
-        except (self._serial_mod.SerialException, OSError) as exc:
-            log.warning("%s 送出失敗：%s", self.name, exc)
-            return False
-        _log_line("->", self.name, line)
+        self._outq.put(line)
         return True
 
     def close(self) -> None:
         self._stop.set()
         self._thread.join(timeout=1.0)
+        self._writer.join(timeout=1.0)
+
+    # --- 送出執行緒 ---
+
+    def _write_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                line = self._outq.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            ser = self._ser
+            if ser is None:
+                log.debug("%s 已斷線，丟掉：%s", self.name, line.strip())
+                continue
+            try:
+                ser.write(line.encode("ascii", errors="replace"))
+            except (self._serial_mod.SerialException, OSError) as exc:
+                log.warning("%s 送出失敗：%s", self.name, exc)
+                continue
+            except Exception:  # noqa: BLE001 — 送出執行緒不能因為沒想到的錯誤結束
+                log.exception("%s 送出時發生錯誤", self.name)
+                continue
+            _log_line("->", self.name, line)
+            if self.line_gap > 0:
+                self._stop.wait(self.line_gap)
+
+    def _drop_pending(self) -> None:
+        """斷線時丟掉還沒送的行：重連後 Arduino 已經重開機，game.py 會重新補送。"""
+        while True:
+            try:
+                self._outq.get_nowait()
+            except queue.Empty:
+                return
 
     # --- 讀取執行緒 ---
 
@@ -228,6 +266,7 @@ class SerialLink:
                 log.exception("%s 讀取時發生錯誤，關閉後重連", self.name)
             finally:
                 self._ser = None
+                self._drop_pending()
                 try:
                     ser.close()
                 except Exception:  # noqa: BLE001 — 關閉時的錯誤不重要
