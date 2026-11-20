@@ -17,7 +17,7 @@
 ### 分工原則
 
 - **樹莓派是唯一的狀態來源。** 倒數、失誤次數、隨機地圖、平台位置、目前階段、哪些模組已解除，都由樹莓派決定。
-- **樹莓派出題，看得到結果的那一端判題。** 每局的答案由樹莓派隨機產生，用 `CFG` 告訴 Arduino；按鈕、摩斯碼、拔線、拆彈按鈕由 Arduino 判斷，尖刺球有沒有碰到 VR 玩家、VR 拉桿有沒有拉下由 Unity 判斷，都用 `SOLVED`／`FAIL` 回報。失誤次數與勝負仍由樹莓派記錄。同步鎖要同時看兩邊的數值，由樹莓派判斷。
+- **樹莓派出題，看得到結果的那一端判題。** 每局的答案由樹莓派隨機產生，用 `CFG` 告訴 Arduino；按鈕、摩斯碼、拔線、拆彈鑰匙由 Arduino 判斷，尖刺球有沒有碰到 VR 玩家、VR 拉桿有沒有拉下由 Unity 判斷，都用 `SOLVED`／`FAIL` 回報。失誤次數與勝負仍由樹莓派記錄。同步鎖要同時看兩邊的數值，由樹莓派判斷。
 - **階段由樹莓派明確送出。** 樹莓派用 `STAGE` 通知目前階段，Unity 和 Arduino 只開放該階段的操作，不自己從 `solved_mask` 推算流程。
 - Unity 只負責 VR 畫面與互動；Arduino 只負責讀取實體輸入、驅動燈號與顯示，兩邊都不自己計算遊戲狀態。
 
@@ -53,7 +53,7 @@
 - 全部啟用時 `enabled_mask` = `15`。12/3 判斷點進度落後、砍掉摩斯碼時（`rpi-server/config.yaml` 的 `features.morse: false`）是 `13`。
 - 結尾（`UNLOCK`、`FINAL`）也用同一種方式開關：`features.finale: false` 時，拔對線就直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`、`FINAL`（見 3.1）。結尾不是模組、不佔 bit；開關只在樹莓派，Unity 和 Arduino 照收到的 `STAGE`、`GAME_OVER` 走，不用知道開關。
 - 開發期間摩斯碼和結尾都先關（`features.morse: false`、`features.finale: false`，`enabled_mask` = `13`），做好再打開。
-- 尖刺球（陷阱）、VR 拉桿、拆彈按鈕不是模組，不佔 bit（事件代號見 3.2）；選做的 MAX78000 語音只是另一種方向輸入（見 4.5），也不佔 bit。
+- 尖刺球（陷阱）、VR 拉桿、拆彈鑰匙不是模組，不佔 bit（事件代號見 3.2）；選做的 MAX78000 語音只是另一種方向輸入（見 4.5），也不佔 bit。
 - v0.2 的 `WIRE`（VR 剪線）、`KEYPAD`、`DIST`、`MAZE` 已刪除。`WIRES` 是新的實體拔線，不要和舊的 `WIRE` 搞混。
 
 ### 3.1 階段
@@ -65,7 +65,7 @@
 | `SYNC` | 啟用的 `BUTTON`、`MORSE` 都解除，**而且**平台停在出口 `E`（見下方） | 同步鎖（`POT`、`LEVER`） |
 | `DEFUSE` | `SYNC` 解除（出口門打開） | 拔線（`WIRES`） |
 | `UNLOCK` | 拔對線（結尾開啟時；關掉時直接 `OVER`，見下方） | VR 玩家面前的拉桿解鎖，等 VR 玩家拉下 |
-| `FINAL` | VR 拉下拉桿 | Arduino 用伺服馬達打開實體炸彈的蓋子，蓋子裡的拆彈按鈕生效 |
+| `FINAL` | VR 拉下拉桿 | Arduino 用伺服馬達打開實體炸彈的小門（蓋子）；實體玩家拿出裡面的鑰匙，插進面板的鑰匙孔轉到 ON 才通關（見下方「拆彈鑰匙」） |
 | `OVER` | `GAME_OVER` | `START` 開新的一局（`STATE` 照常廣播，見 4.3） |
 
 **進入 `SYNC` 的條件**（樹莓派判斷）：下面三個同時成立才送 `STAGE,SYNC`，只滿足一部分就留在 `EXPLORE`。
@@ -80,11 +80,13 @@
 
 其他規則：
 
-- 倒數從 `EXPLORE` 一直跑到 `FINAL`，按下拆彈按鈕才停；`UNLOCK`、`FINAL` 時倒數歸零一樣算輸。
+- 倒數從 `EXPLORE` 一直跑到 `FINAL`，鑰匙轉到 ON 才停；`UNLOCK`、`FINAL` 時倒數歸零一樣算輸。
 - **結尾關掉時**（`features.finale: false`）：`SOLVED,WIRES` 之後直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`、`FINAL`，倒數停在拔對線的那一刻。流程變成 `IDLE` → `EXPLORE` → `SYNC` → `DEFUSE` → `OVER`。
-- 不在目前階段的輸入一律忽略，不算失誤。例如 `SYNC` 階段按方向鈕、`EXPLORE` 階段拔線、`FINAL` 以外按拆彈按鈕。
+- 不在目前階段的輸入一律忽略，不算失誤。例如 `SYNC` 階段按方向鈕、`EXPLORE` 階段拔線、`FINAL` 以外轉鑰匙。
 - 已經解除的模組，Arduino 自己鎖住，不再送 `SOLVED`／`FAIL`；Arduino 重開機後依 `STATE` 的 `solved_mask` 鎖回去。
 - `RESET` 任何階段都接受：結束目前這局（沒有勝負）、回到 `IDLE`（見 4.8）。
+- **拆彈鑰匙**（保持型鑰匙開關，只有轉到 OFF 才拔得出鑰匙；鑰匙平常關在小門裡）：Arduino 只認 `FINAL` 中鑰匙**從 OFF 轉到 ON** 的那一下，送 `SOLVED,<seq>,FINAL`。`FINAL` 以外轉鑰匙一律忽略、不算失誤；進入 `FINAL` 時鑰匙已經在 ON（上一局沒轉回去），要先轉回 OFF 再轉 ON 才算。
+- **每局結束**：把鑰匙轉回 OFF、拔出來放回小門，再由 Unity 送 `RESET`；Arduino 回到 `IDLE` 時才關蓋（見 4.8）。`OVER` 時蓋子保持打開。從 `OVER` 直接 `START` 的話，Arduino 收到 `GAME_START` 時也要關蓋（保險）。
 - 拔線在 `DEFUSE` 之前不算；Arduino 在 `GAME_START` 時檢查 5 條線都插著，沒插好就在 LCD 提示，不用回報樹莓派。
 
 ### 3.2 其他事件代號
@@ -95,7 +97,7 @@
 |---|---|---|
 | `TRAP` | PC（Unity） | `FAIL,<seq>,TRAP`：VR 玩家被尖刺球撞到（只在 `EXPLORE` 算，見 4.5） |
 | `UNLOCK` | PC（Unity） | `SOLVED,<seq>,UNLOCK`：VR 玩家拉下出口的拉桿（結尾開啟時才有） |
-| `FINAL` | Arduino | `SOLVED,<seq>,FINAL`：實體玩家按下蓋子裡的拆彈按鈕（結尾開啟時才有） |
+| `FINAL` | Arduino | `SOLVED,<seq>,FINAL`：實體玩家在 `FINAL` 中把拆彈鑰匙從 OFF 轉到 ON（結尾開啟時才有） |
 
 Unity 的 `START`、`RESET`（見 4.8）不是事件，是指令，不放在這張表；但一樣帶 `seq`、等 `ACK`。
 
@@ -177,7 +179,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 | `STAGE` | RPi → PC / Arduino | `<階段>` | `STAGE,SYNC` | 階段改變時立刻送出（見 3.1） |
 | `STATE` | RPi → PC / Arduino | `<剩餘秒數>,<失誤數>,<solved_mask>,<階段>,<平台x>,<平台y>` | `STATE,287,1,1,EXPLORE,3,5` | 週期性廣播完整狀態：PC 每 200 ms、Arduino 每 1 s。握手後就開始送，`IDLE`、`OVER` 也照送（見下方） |
 | `STRIKE` | RPi → Arduino | `<失誤數>` | `STRIKE,2` | 即時通知失誤：蜂鳴器響、失誤燈多亮一顆 |
-| `GAME_OVER` | RPi → PC / Arduino | `<WIN／LOSE>,<原因>` | `GAME_OVER,LOSE,WIRE` | 遊戲結束，階段進入 `OVER`。原因：`DEFUSED`（按下拆彈按鈕；結尾關掉時是拔對線）、`TIME`（倒數歸零）、`STRIKES`（失誤滿 3 次）、`WIRE`（拔錯線） |
+| `GAME_OVER` | RPi → PC / Arduino | `<WIN／LOSE>,<原因>` | `GAME_OVER,LOSE,WIRE` | 遊戲結束，階段進入 `OVER`。原因：`DEFUSED`（拆彈鑰匙轉到 ON；結尾關掉時是拔對線）、`TIME`（倒數歸零）、`STRIKES`（失誤滿 3 次）、`WIRE`（拔錯線） |
 
 - **開局前（`IDLE`）的 `STATE`**：握手後就開始廣播，格式不變：`STATE,<這局設定的秒數>,0,0,IDLE,0,0`（例 `STATE,300,0,0,IDLE,0,0`）。
   - 剩餘秒數送這局設定的長度（`config.yaml` 的 `game.time_limit_sec`），開局前 TM1637 和 VR 就顯示 05:00；送 0 看起來會像時間已經到了。
@@ -298,7 +300,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 | 第 1 行 | `SYNC` | `LEVER TARGET 6` | `CFG,SYNC` 的拉桿目標 |
 | 第 1 行 | `DEFUSE` | `PULL ONE WIRE` | `STAGE` |
 | 第 1 行 | `UNLOCK` | `LEVER UNLOCKED` | `STAGE` |
-| 第 1 行 | `FINAL` | `PRESS THE BUTTON` | `STAGE` |
+| 第 1 行 | `FINAL` | `TURN THE KEY` | `STAGE` |
 | 第 1 行 | `OVER` | `DEFUSED` 或 `BOOM` | `GAME_OVER` |
 | 第 2 行 | 開局後 | `SERIAL 4827` | `CFG,SERIAL` |
 
@@ -332,7 +334,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
    - 接著馬上送一次 `STATE,<time_limit_sec>,0,0,IDLE,0,0`，之後照常廣播 `IDLE` 的 `STATE`（4.3）。
 2. 已經在 `IDLE` 時收到：只回 `ACK`。
 3. **Unity**：收到 `STAGE,IDLE`，或 `STAGE` 掉了、但收到的 `STATE` 階段變成 `IDLE`：回到開局前的畫面，清掉 4.2 的開局資料紀錄和 4.3「這局有沒有收到 `GAME_OVER`」的紀錄。
-4. **Arduino**：收到 `STAGE,IDLE`（或 `STATE` 的階段是 `IDLE`）：回到開局前的樣子。LCD 和 TM1637 顯示開局前的畫面、點矩陣不畫、失誤燈依 `STATE` 熄掉、蜂鳴器停止、結尾的蓋子關回去，所有輸入忽略。這一局的模組狀態（已解除、`CFG`、地圖）等下一局的開局資料送來時覆蓋。
+4. **Arduino**：收到 `STAGE,IDLE`（或 `STATE` 的階段是 `IDLE`）：回到開局前的樣子。LCD 和 TM1637 顯示開局前的畫面、點矩陣不畫、失誤燈依 `STATE` 熄掉、蜂鳴器停止、結尾的蓋子關回去（鑰匙要先轉回 OFF、拔出來放回小門），所有輸入忽略。這一局的模組狀態（已解除、`CFG`、地圖）等下一局的開局資料送來時覆蓋。
 5. `RESET` 之後才送到的事件（例如還在路上的 `SOLVED`、`FAIL`）：照 3.1「不在目前階段的輸入一律忽略」，只回 `ACK`。
 
 ## 5. 時序範例
@@ -409,7 +411,7 @@ sequenceDiagram
     RPi->>ARD: STAGE,UNLOCK
     PC->>RPi: SOLVED,3,UNLOCK
     RPi->>PC: ACK,3
-    Note over PC,ARD: FINAL：開蓋、按拆彈按鈕
+    Note over PC,ARD: FINAL：開蓋、拿出鑰匙轉到 ON
     RPi->>PC: STAGE,FINAL
     RPi->>ARD: STAGE,FINAL
     ARD->>RPi: SOLVED,4,FINAL
@@ -438,7 +440,7 @@ sequenceDiagram
 - [ ] 同步鎖 ±0.5 格、1.5 秒，試玩後調整
 - [ ] 尖刺球的軌跡與速度、VR 玩家的無敵時間（約 2 秒）、`trap.cooldown_ms`，VR 做出來試玩後調整
 - [ ] 尖刺球之後要加大小、數量、軌跡的變化，而且要讓實體玩家從點矩陣看得出來時，再擴充 `MAP` 的字元（例如 `T` 以外再加幾種陷阱字元），點矩陣的閃法一起定
-- [ ] 實體炸彈的蓋子怎麼做（伺服馬達直接推開小門，或當門閂、再用彈簧打開）；來不及做的備案：伺服馬達轉開一片擋板，拆彈按鈕平常就露在外面，`FINAL` 才有效
+- [ ] 實體炸彈的蓋子怎麼做（伺服馬達直接推開小門，或當門閂、再用彈簧打開）；來不及做的備案：伺服馬達轉開一片擋板，鑰匙平常就放在擋板後面拿得到的地方，一樣只認 `FINAL` 中的 OFF→ON
 - [ ] VR 出口拉桿放在哪裡、和同步鎖的拉桿是不是同一支
 - [ ] 謎題規則表（`manuals/puzzle-rules.md`）裡標「討論」的項目
 - [x] 開局、重開由 Unity 觸發：`START`、`RESET`（2026-11-20 定案，見 4.8）
@@ -456,7 +458,7 @@ sequenceDiagram
 | `STATE` 帶完整快照（含階段與平台位置） | 2026-11-18 | `STAGE`、`POS` 走 UDP 可能掉包，下一個 `STATE` 會補上 |
 | 地圖固定 8×8 | 2026-11-18 | 用滿點矩陣；協定保留寬高欄位，以後要改不用改格式 |
 | 陷阱是固定在格子上的浮空尖刺球，平台可以移進去挑戰：鎖住約 3 秒讓 VR 玩家閃避，被碰到才算失誤並退回上一格，沒碰到就通過；撞牆不動也不算失誤 | 2026-11-18 | 平台載著 VR 玩家，「掉落地板」在 VR 裡不合理也不好做；尖刺球固定在格子上就不用同步位置。移進去是玩家自己決定冒險，VR 玩家閃避的動作讓虛實兩邊都有事做；有沒有碰到只有 Unity 知道，所以由 Unity 回報。鎖住幾秒是為了避免實體玩家連按方向鈕直接衝過去。**2026-11-20 改成常駐尖刺球，見下方** |
-| 結尾：拔對線 → VR 拉桿解鎖 → VR 拉下拉桿 → 伺服馬達打開實體炸彈的蓋子 → 按下蓋子裡的拆彈按鈕才通關；倒數跑到按下按鈕為止 | 2026-11-18 | 結尾再做一次虛實接力（VR 的動作打開實體的蓋子），最後一下由實體玩家完成，比拔完線就結束更有收尾感；倒數不停，最後幾秒比較緊張 |
+| 結尾：拔對線 → VR 拉桿解鎖 → VR 拉下拉桿 → 伺服馬達打開實體炸彈的蓋子 → 按下蓋子裡的拆彈按鈕才通關；倒數跑到按下按鈕為止 | 2026-11-18 | 結尾再做一次虛實接力（VR 的動作打開實體的蓋子），最後一下由實體玩家完成，比拔完線就結束更有收尾感；倒數不停，最後幾秒比較緊張。**2026-11-21 拆彈按鈕改成鑰匙開關，見下方** |
 | 失誤次數用 3 顆獨立的失誤燈顯示；LCD 第 2 行只顯示序號 | 2026-11-18 | 一眼就看得出錯了幾次（像原作的失誤燈）；8×8 用滿點矩陣，LCD 也不用擠 |
 | 同步鎖用 0–9 刻度，`POT`／`LEVER` 仍傳 0–100 | 2026-11-18 | 玩家看刻度溝通（「拉到 6」）比看 0–100 容易；傳輸保留 0–100 的解析度，換算公式固定在 4.6 |
 | 按鈕依序號第一位決定短按（`TAP`）或長按（`HOLD`），模式由樹莓派算好放進 `CFG,BUTTON` | 2026-11-18 | 序號多一個用途，更像原作；規則只寫在樹莓派一處，Arduino 照模式判題就好 |
@@ -471,11 +473,13 @@ sequenceDiagram
 | 尖刺球整場常駐在陷阱格、照軌跡晃動，範圍限制在自己那一格；平台移進去跟一般格子一樣，不凍結、不鎖方向鈕；Unity 整場判斷撞擊，撞到送 `FAIL,TRAP`（失誤 1 次、平台不退回），之後 VR 玩家無敵約 2 秒；樹莓派只在 `EXPLORE` 算，`trap.cooldown_ms` 內再收到不算；刪除 `TRAP` 訊息 | 2026-11-20 | 原本的挑戰要凍結平台、鎖方向鈕、計時、退回上一格，三端都要同步一段狀態，規則多也容易出錯。改成常駐之後，樹莓派只要處理「被撞到＝失誤」，Unity 自己播軌跡、判斷碰撞，不需要同步訊息。VR 玩家整場都要注意身邊的尖刺球，閃避的時間比只有挑戰那 3 秒長。無敵時間避免一次碰撞連扣好幾次；樹莓派的冷卻是保險，Unity 那邊出錯也不會連扣。晃動範圍限制在自己那格，出口和線索格才安全，平台停在 `E` 等同步鎖時不會被撞。Arduino ① 解析 `TRAP` 的程式先留著，之後的分支再清 |
 | 結尾可以用 `features.finale` 關掉：拔對線直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`／`FINAL`；開發期間摩斯碼和結尾都關 | 2026-11-20 | 跟砍摩斯碼（`features.morse`）同一種做法：開關只在樹莓派，Unity 和 Arduino 照收到的 `STAGE`、`GAME_OVER` 走，不用改。結尾要等第 2 顆伺服馬達、蓋子機構和 Mega（Arduino ⑧ 只在 Mega 上做），開發期間先關掉，其他部分就能先完整玩一局；12/3 判斷點落後時也可以直接不做 |
 | 開局、重開由 Unity 觸發：新增 `START,<seq>`（只在 `IDLE`、`OVER` 接受）和 `RESET,<seq>`（任何階段，結束這局、回到 `IDLE`），照 `SOLVED`／`FAIL` 帶 `seq`、等 `ACK`、重送；指令被忽略也回 `ACK`；`RESET` 送 `STAGE,IDLE` 加 `STATE`，不送 `GAME_OVER` | 2026-11-20 | demo 時操作者在 PC 前面，Unity 本來就有畫面可以做選單，實體炸彈不用再加按鈕。走 UDP 會掉包，所以照事件的方式帶 `seq`、等 `ACK`、重送；被忽略也回 `ACK`，Unity 才不會一直重送，結果看 `GAME_START`／`STAGE`／`STATE`。`RESET` 不是輸贏，所以不用 `GAME_OVER`；而且 Arduino 解析 `GAME_OVER` 時只認得 4 種原因，加一種就要改韌體。改送 `STAGE,IDLE` 加 `STATE`，現有韌體的 LCD 和 TM1637 就會回到開局前的畫面，`STAGE` 掉了也有 `STATE` 補上。只有 `IDLE`、`OVER` 能 `START`，避免遊戲中誤按就重開一局 |
+| 結尾的拆彈按鈕改成鑰匙開關（保持型，只有 OFF 才拔得出鑰匙）：鑰匙關在小門裡，開蓋後插進面板的鑰匙孔轉到 ON 通關；只認 `FINAL` 中的 OFF→ON；每局結束鑰匙轉回 OFF、放回小門，`RESET` 才關蓋；LCD 顯示 `TURN THE KEY` | 2026-11-21 | 硬體對話提出：鑰匙要先從小門裡拿出來才能用，開蓋這一步有實際作用，比按鈕更有拆彈的感覺；保持型開關停在 ON 不會彈回，所以只認 OFF→ON 的變化，不看目前位置，上一局沒轉回去也不會一開蓋就通關。鑰匙要放回小門才能關蓋，所以關蓋放在 `RESET`（操作者確認過才送）。訊息格式不變，照舊 `SOLVED,<seq>,FINAL` |
 
 ## 變更紀錄
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v0.4 | 2026-11-21 | 結尾的拆彈按鈕改成鑰匙開關：只認 `FINAL` 中的 OFF→ON，`FINAL` 以外轉鑰匙忽略；每局結束鑰匙轉回 OFF、放回小門，`RESET` 才關蓋；LCD 第 1 行 `PRESS THE BUTTON` 改成 `TURN THE KEY`（第 1 節、3.1、3.2、4.3、4.7、4.8、第 5、6、7 節）。訊息格式不變 |
 | v0.4 | 2026-11-20 | 開局與重開由 Unity 觸發：新增 `START,<seq>`、`RESET,<seq>`（4.8）；`RESET` 送 `STAGE,IDLE` 和 `STATE` 回到 `IDLE`，不送 `GAME_OVER`（3.1、3.2、4.2、4.3、4.4、第 5、6、7 節） |
 | v0.4 | 2026-11-20 | 結尾開關：`features.finale: false` 時拔對線直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`／`FINAL`；開發期間摩斯碼和結尾都關（第 3 節、3.1、3.2、4.3、4.4、第 5、7 節） |
 | v0.4 | 2026-11-20 | 尖刺球改版：整場常駐、照軌跡晃動（範圍限制在自己那格）；平台移進陷阱格不凍結、不鎖方向鈕；刪除 `TRAP` 訊息與 `trap.challenge_ms`、`trap.grace_ms`；Unity 整場判斷撞擊送 `FAIL,TRAP`，失誤 1 次、平台不退回、VR 玩家無敵約 2 秒；樹莓派只在 `EXPLORE` 算、加 `trap.cooldown_ms`（預設 2000）；點矩陣拿掉挑戰中的 8 Hz（3.1、3.2、4.2、4.3、4.4、4.5、第 5、6、7 節） |
