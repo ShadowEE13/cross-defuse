@@ -3,10 +3,25 @@
 #include "pins.h"
 #include "game_state.h"
 
-// 之後的模組在這裡 include，例：
-// #if ENABLE_COUNTDOWN
-// #include "countdown.h"
-// #endif
+#if ENABLE_COUNTDOWN
+#include "countdown.h"
+#endif
+#if ENABLE_LCD
+#include "lcd_panel.h"
+#endif
+#if ENABLE_STRIKE_LEDS
+#include "strike_leds.h"
+#endif
+// 之後的模組照同樣方式在這裡 include
+
+// ---------------- 慢的輸出：一輪 loop 一次（見 modules.h）----------------
+static bool slowSlot_ = false;
+
+bool slowOutputTake() {
+  if (!slowSlot_) return false;
+  slowSlot_ = false;
+  return true;
+}
 
 // ---------------- 心跳燈（範例模組）----------------
 // 板子上的 LED 依階段閃，確認韌體有在跑、有收到 STAGE：
@@ -29,17 +44,31 @@ void modulesBegin() {
 #if ENABLE_HEARTBEAT
   heartbeatBegin();
 #endif
-  // #if ENABLE_COUNTDOWN
-  // countdownBegin();
-  // #endif
+#if ENABLE_COUNTDOWN
+  countdownBegin();
+#endif
+#if ENABLE_LCD
+  lcdBegin();
+#endif
+#if ENABLE_STRIKE_LEDS
+  strikeLedsBegin();
+#endif
 }
 
-void modulesUpdate(uint32_t now) {
+void modulesUpdate(uint32_t now, bool rxBusy) {
+  slowSlot_ = !rxBusy;
+  // 倒數排在 LCD 前面：秒數優先（一秒只換一兩位數），LCD 用剩下的輪次
 #if ENABLE_HEARTBEAT
   heartbeatUpdate(now);
 #endif
-  // #if ENABLE_COUNTDOWN
-  // countdownUpdate(now);
-  // #endif
+#if ENABLE_COUNTDOWN
+  countdownUpdate(now);
+#endif
+#if ENABLE_LCD
+  lcdUpdate(now);
+#endif
+#if ENABLE_STRIKE_LEDS
+  strikeLedsUpdate(now);
+#endif
   (void)now;
 }

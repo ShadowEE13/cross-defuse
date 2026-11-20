@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <deque>
 
 #define HIGH 0x1
 #define LOW 0x0
@@ -32,9 +33,15 @@ extern uint32_t now_ms;
 extern uint8_t pin_mode[64];
 extern uint8_t pin_value[64];
 extern uint16_t analog_value[64];
+// 模擬「慢的輸出花掉的時間」：開了 cost_on 之後，假的 LCD／TM1637 每次寫入會把估計的耗時加進 busy_us，
+// micros()／millis() 會跟著往前走。平常的測試不開（時間只由測試自己控制）。
+extern bool cost_on;
+extern uint32_t busy_us;
+inline void spend(uint32_t us) { if (cost_on) busy_us += us; }
 }
 
-inline uint32_t millis() { return mock::now_ms; }
+inline uint32_t micros() { return mock::now_ms * 1000UL + mock::busy_us; }
+inline uint32_t millis() { return micros() / 1000UL; }
 inline void pinMode(uint8_t p, uint8_t m) { mock::pin_mode[p] = m; if (m == INPUT_PULLUP) mock::pin_value[p] = HIGH; }
 inline int digitalRead(uint8_t p) { return mock::pin_value[p]; }
 inline void digitalWrite(uint8_t p, uint8_t v) { mock::pin_value[p] = v; }
@@ -42,10 +49,42 @@ inline int analogRead(uint8_t p) { return mock::analog_value[p]; }
 
 class MockSerial {
  public:
+  // in：已經在接收緩衝裡的字元（測試直接塞進來的，沒有大小限制）
+  // wire：還在線上、照 115200 baud 的時間一個一個到的字元。到的時候 in 已經有 64 個就丟掉（和真的硬體一樣）
   std::string in, out;
+  struct WireByte {
+    uint32_t at_us;
+    char c;
+  };
+  std::deque<WireByte> wire;
+  uint32_t overruns = 0;   // 因為接收緩衝滿了被丟掉的字元數
+  static const size_t HW_RX_BUFFER = 64;
+  static const uint32_t US_PER_BYTE = 87;   // 115200 baud、8N1：每個字元 10 bit ≈ 86.8 µs
+
+  // 從 start_us 開始，把 s 一個字元接一個字元送上線；回傳最後一個字元到達的時間
+  uint32_t sendOnWire(const std::string &s, uint32_t start_us) {
+    uint32_t t = start_us;
+    for (char c : s) {
+      t += US_PER_BYTE;
+      wire.push_back({t, c});
+    }
+    return t;
+  }
+  void pump() {
+    uint32_t t = micros();
+    while (!wire.empty() && (int32_t)(t - wire.front().at_us) >= 0) {
+      if (in.size() < HW_RX_BUFFER) in += wire.front().c;
+      else ++overruns;
+      wire.pop_front();
+    }
+  }
   void begin(unsigned long) {}
-  int available() { return (int)in.size(); }
+  int available() {
+    pump();
+    return (int)in.size();
+  }
   int read() {
+    pump();
     if (in.empty()) return -1;
     char c = in[0];
     in.erase(0, 1);
@@ -64,3 +103,11 @@ class MockSerial {
   void println(T v) { print(v); println(); }
 };
 extern MockSerial Serial;
+
+// ---- tone()／noTone()：記錄目前的頻率（0＝沒聲音） ----
+namespace mock {
+extern uint16_t tone_freq;
+extern uint32_t tone_calls;
+}
+inline void tone(uint8_t, unsigned int freq) { mock::tone_freq = (uint16_t)freq; ++mock::tone_calls; }
+inline void noTone(uint8_t) { mock::tone_freq = 0; }

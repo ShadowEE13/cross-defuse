@@ -25,6 +25,7 @@ class LineReader {
   char *line() { return buf_; }
   uint8_t length() const { return doneLen_; }
   uint16_t dropped() const { return dropped_; }
+  bool receiving() const { return len_ > 0 || overflow_; }   // 一行收到一半（後面的字元還在路上）
 
  private:
   char buf_[LINE_BUF_SIZE];

@@ -29,10 +29,11 @@ enum : uint16_t {
   EV_GAME_START = 1 << 5,
   EV_STAGE      = 1 << 6,   // 階段改變（STAGE，或 STATE 帶來不同的階段）
   EV_STATE      = 1 << 7,
-  EV_STRIKE     = 1 << 8,   // 失誤數改變（STRIKE，或 STATE 帶來不同的失誤數）
+  EV_STRIKE     = 1 << 8,   // 失誤數改變（STRIKE，或 STATE 帶來不同的失誤數）：顯示要更新
   EV_TRAP       = 1 << 9,
   EV_GAME_OVER  = 1 << 10,
   EV_LEVER      = 1 << 11,
+  EV_STRIKE_ALERT = 1 << 12, // 收到 STRIKE 指令：蜂鳴器要響（STATE 補上的失誤數不響，避免重開機後亂響）
 };
 
 // G.cfgMask：收到過哪些 CFG

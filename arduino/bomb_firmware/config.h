@@ -12,13 +12,13 @@
 #define ENABLE_HEARTBEAT 1   // 板子上的 LED 依階段閃（確認韌體活著；Uno 開點矩陣時會自動關掉，因為 D13 被佔用）
 #endif
 #ifndef ENABLE_COUNTDOWN
-#define ENABLE_COUNTDOWN 0   // ② TM1637 倒數＋蜂鳴器
+#define ENABLE_COUNTDOWN 1   // ② TM1637 倒數＋蜂鳴器（需要 TM1637 library）
 #endif
 #ifndef ENABLE_LCD
-#define ENABLE_LCD 0   // ② 16×2 I2C LCD（序號、摩斯頻率、拉桿目標）
+#define ENABLE_LCD 1   // ② 16×2 I2C LCD（序號、摩斯頻率、拉桿目標；需要 LiquidCrystal I2C library）
 #endif
 #ifndef ENABLE_STRIKE_LEDS
-#define ENABLE_STRIKE_LEDS 0   // ② 3 顆失誤燈
+#define ENABLE_STRIKE_LEDS 1   // ② 3 顆失誤燈
 #endif
 #ifndef ENABLE_DPAD
 #define ENABLE_DPAD 0   // ③ 4 顆方向鈕 → DIR
@@ -43,6 +43,8 @@
 #endif
 
 // ---------- 通訊 ----------
+// loop() 一輪要在約 5 ms 內回來讀 Serial：硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 個字元。
+// 所以 LCD、TM1637 這種慢的輸出一輪最多做一小段，正在收一行時先不做（modules.h 的 slowOutputTake()）。
 #define SERIAL_BAUD     115200
 #define LINE_BUF_SIZE   96      // 一行最多 95 字元＋結尾 '\0'（PROTOCOL 第 2 節）
 #define MAX_TOKENS      8       // 一行最多幾個逗號分隔的欄位（STATE 有 7 個）
@@ -63,4 +65,13 @@
 // ---------- 零件 ----------
 #define RGB_COMMON_ANODE   0    // RGB LED 共陽極填 1（共陽極是 LOW 才亮）
 #define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
+#define TM1637_BRIGHTNESS  4    // TM1637 亮度 0–7
+#ifndef TM1637_BIT_DELAY_US
+#define TM1637_BIT_DELAY_US 20  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。
+                                // 100 時寫一位數要約 12 ms，會讓 loop() 卡太久而漏收 Serial；20 時約 3 ms。
+                                // 畫面亂碼或少段才調大（例如 50），調大後用 DUMP 的 loopmax_us 確認還在 5000 以下
+#endif
 #define LCD_I2C_ADDR       0x27 // 常見 0x27 或 0x3F，不亮就換另一個
+#ifndef LCD_BYTES_PER_SLOT
+#define LCD_BYTES_PER_SLOT 2    // LCD 一輪 loop 最多送幾個位元組（移游標或寫一個字各算 1；100 kHz I2C 一個約 1.5 ms）
+#endif
