@@ -8,9 +8,9 @@
 
 | 項目 | 版本 |
 |---|---|
-| Raspberry Pi 型號 | TODO |
-| OS | TODO（預計 Raspberry Pi OS Bookworm 64-bit Lite） |
-| Python | 3.10 以上（Bookworm 內建 3.11） |
+| Raspberry Pi 型號 | Raspberry Pi 4 Model B Rev 1.5（4 GB），向實驗室借用 |
+| OS | 課程提供的映像：Raspberry Pi OS 2026-09-15（Debian 13 Trixie，64-bit，桌面版）；帳號 `rpi-class`、主機名稱 `rpi-01` |
+| Python | 3.10 以上（樹莓派上是 Trixie 內建的 3.13.5） |
 | 套件 | `requirements.txt`：pyserial、PyYAML；測試另外用 `requirements-dev.txt`：pytest |
 
 ## 在 PC（Windows）上執行
@@ -39,7 +39,7 @@ python tools/fake_unity.py         # 終端機 3：假 Unity（要測 Unity 時�
 
 - 沒有 `config.yaml` 時，`server.py` 會直接用 `config.example.yaml`，裡面的 Arduino 預設就是 `socket://127.0.0.1:7000`（假 Arduino）。
 - 要接 USB 上的真 Arduino：`python server.py --arduino COM5`（COM 號碼在「裝置管理員 → 連接埠」查）。
-- Unity 端：樹莓派 IP 填 `127.0.0.1`（伺服器跟 Unity 在同一台電腦時）。Unity 和 `fake_unity.py` 都收 port 5006，同一台電腦一次只能開一個。
+- Unity 端：樹莓派 IP 填 `127.0.0.1`（伺服器跟 Unity 在同一台電腦時）；伺服器在樹莓派上時填 `172.20.10.14`（見「在樹莓派上執行」）。Unity 和 `fake_unity.py` 都收 port 5006，同一台電腦一次只能開一個。
 - 第一次執行時，Windows 防火牆可能會跳出詢問，請允許 Python 使用私人網路。
 
 連線成功時，伺服器會印出：
@@ -113,19 +113,84 @@ INFO    game   PC 已連上
 
 ## 在樹莓派上執行
 
+### 網路：iPhone 熱點、樹莓派固定 `172.20.10.14`
+
+- PC 和樹莓派都連 iPhone 熱點 `iPhoneOuO`（demo 也用這個；學校 Wi-Fi 可能擋裝置之間互連）。
+- 樹莓派在熱點上固定是 **`172.20.10.14`**，Unity 的樹莓派 IP 填這個。也可以用主機名稱 `rpi-01.local`。
+- iPhone：個人熱點打開「**最大化相容性**」。開樹莓派前先打開「個人熱點」畫面，等它連上再離開（新裝置第一次連要停在這個畫面；沒有裝置連著一陣子，熱點會停止廣播）。
+- **Windows 防火牆**：Windows 會把熱點當成「公用網路」，擋掉樹莓派送給 PC 的 UDP（5006）。症狀是樹莓派的 log 有 `pc 位址設為 172.20.10.x:5006`，PC 卻什麼都收不到。處理：設定 → 網路和網際網路 → Wi-Fi → `iPhoneOuO` →「網路設定檔類型」選**私人網路**；防火牆詢問時讓 Python 使用私人網路。
+- 確認連得到（PC 的 Git Bash）：`ping -4 172.20.10.14`、`ping -4 rpi-01.local`。
+
+固定 IP 的做法：iPhone 熱點的網段固定是 `172.20.10.0/28`，所以在熱點的連線設定加第二個固定位址（DHCP 照常拿另一個位址，設錯也不會斷線）；`autoconnect-priority` 讓熱點優先於實驗室 Wi-Fi。換成另一支 iPhone 的熱點時，先連上，再把 `iPhoneOuO` 換成新熱點的名稱重做一次：
+
 ```bash
-cd rpi-server
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp config.example.yaml config.yaml   # 把 serial.arduino.port 改成 /dev/serial/by-id/...
-python server.py
+sudo nmcli device wifi connect "<熱點名稱>" password "<密碼>"     # 新熱點才需要
+sudo nmcli connection modify iPhoneOuO ipv4.addresses 172.20.10.14/28 connection.autoconnect-priority 10
+sudo nmcli connection up iPhoneOuO
+hostname -I                     # 要看到 172.20.10.14
 ```
 
-- Raspberry Pi OS Bookworm 之後不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。
+Android 熱點的網段每次開都可能不同，不能這樣固定，改用 `rpi-01.local`，或連進去後用 `hostname -I` 查 IP。
+
+**熱點出問題時（救援）**：用網路線直連筆電和樹莓派。樹莓派的有線網路固定是 `192.168.222.222`（課程設定，**不要改**）；筆電的有線網卡要手動設成同一段，課程用的是 `192.168.222.100`、子網路遮罩 `255.255.255.0`、不填閘道（Windows：設定 → 網路和網際網路 → 乙太網路 → IP 指派 → 編輯 → 手動）；在 Git Bash 跑 `ipconfig` 看「乙太網路」的 IPv4 可以確認。接好後 `ssh rpi-class@192.168.222.222`。
+
+### 連進樹莓派
+
+- 開發用 VS Code 的 Remote - SSH 擴充功能：F1 →「Remote-SSH: Connect to Host…」→「+ Add New SSH Host」→ `ssh rpi-class@172.20.10.14`。
+- Git Bash 打 `ssh` 出現 `command not found`：安裝 Git 時選了「Use external OpenSSH」，Git Bash 沒有附 ssh。改用 Windows 內建的 OpenSSH：
+
+  ```bash
+  echo 'export PATH="$PATH:/c/Windows/System32/OpenSSH"' >> ~/.bashrc
+  source ~/.bashrc
+  ssh -V                          # OpenSSH_for_Windows_...
+  ```
+
+- 樹莓派上的終端機提示字元是 `rpi-class@rpi-01:~ $`；在 VS Code 按 Ctrl+` 開。
+
+### 把程式放上去（第一次和每次更新都一樣）
+
+repo 是 private，不在借來的樹莓派上登入 GitHub、`git clone`，改成從 PC 傳 dev 的 `rpi-server/` 過去。
+
+PC（Git Bash，在 repo 根目錄）：
+
+```bash
+git fetch origin
+git log -1 --oneline origin/dev                       # 確認版本
+git -c core.autocrlf=false archive -o ~/rpi-server.tar origin/dev rpi-server
+scp ~/rpi-server.tar rpi-class@172.20.10.14:          # 最後的冒號不能漏
+```
+
+樹莓派：
+
+```bash
+mkdir -p ~/cross-defuse
+tar -xf ~/rpi-server.tar -C ~/cross-defuse && rm ~/rpi-server.tar
+```
+
+- `git archive` 打包的是 GitHub 上 dev 的版本，PC 上的 `.venv`、log、還沒 commit 的改動都不會帶過去；不用切分支。
+- 一定要加 `-c core.autocrlf=false`，不然 Windows 上打包出來的檔案是 CRLF 換行。
+- 更新時重做一次就好：樹莓派上的 `.venv`、`config.yaml`、`logs/` 不在壓縮檔裡，會保留。dev 刪掉的檔案不會跟著刪，要自己刪。
+
+### 第一次安裝與執行
+
+```bash
+cd ~/cross-defuse/rpi-server
+python3 -m venv .venv
+source .venv/bin/activate          # 每開一個新的終端機都要先 cd 再啟用
+pip install -r requirements-dev.txt
+python -m pytest -q                # 預期 60 passed
+cp config.example.yaml config.yaml # 接 Mega 時把 serial.arduino.port 改成 /dev/serial/by-id/...
+python server.py --debug
+```
+
+- Raspberry Pi OS Bookworm 之後（Trixie 也一樣）不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。`pip install` 需要網路，熱點要開著。
+- 只要執行、不跑測試的話，裝 `requirements.txt` 就夠了。
+- 還沒有 Mega 時，在樹莓派上另開一個終端機跑 `python tools/fake_arduino.py`，PC 上跑 `python tools/fake_unity.py --host 172.20.10.14`，打 `start` 開局。失誤要從**假 Arduino** 打 `fail BUTTON`（中間是空格；從假 Unity 送會被忽略，只回 `ACK`）。
 - 查詢序列埠：`ls /dev/serial/by-id/`。用 by-id 的路徑比 `/dev/ttyACM0` 穩定，不會因為插拔順序不同而讓 Arduino 和 MAX78000 對調。
-- 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入。
-- TODO（⑥）：開機自動啟動（systemd）、固定 IP。
+- 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入（`groups` 要看得到 `dialout`）。
+- 供電：`vcgencmd get_throttled` 要是 `throttled=0x0`（`0x50000` 代表開機後曾經電壓不足，`0x50005` 是現在就不足）。11/20 實測：原廠變壓器、5V 2A 行動電源只跑伺服器時都是 `0x0`；正式的行動電源口 A 要能給 5V 3A，接上 Mega 和所有模組後要再測一次。
+- 拔電前先 `sudo poweroff`，等綠燈不再閃。
+- TODO（⑥）：開機自動啟動（systemd）。
 
 ## 設定檔
 
