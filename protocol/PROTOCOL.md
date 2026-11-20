@@ -60,13 +60,13 @@
 
 | 階段 | 什麼時候開始 | 開放的操作 |
 |---|---|---|
-| `IDLE` | 開機、還沒開局 | 只有握手（握手後樹莓派就開始廣播 `STATE`，見 4.3） |
-| `EXPLORE` | `GAME_START` | 平台移動（`DIR`）、`BUTTON`、`MORSE`；被尖刺球撞到（`FAIL,TRAP`）只在這個階段算失誤 |
+| `IDLE` | 開機、還沒開局，或 Unity 送 `RESET` 之後 | 握手、`START`（握手後樹莓派就開始廣播 `STATE`，見 4.3） |
+| `EXPLORE` | `GAME_START`（樹莓派收到 Unity 的 `START` 後送出，見 4.8） | 平台移動（`DIR`）、`BUTTON`、`MORSE`；被尖刺球撞到（`FAIL,TRAP`）只在這個階段算失誤 |
 | `SYNC` | 啟用的 `BUTTON`、`MORSE` 都解除，**而且**平台停在出口 `E`（見下方） | 同步鎖（`POT`、`LEVER`） |
 | `DEFUSE` | `SYNC` 解除（出口門打開） | 拔線（`WIRES`） |
 | `UNLOCK` | 拔對線（結尾開啟時；關掉時直接 `OVER`，見下方） | VR 玩家面前的拉桿解鎖，等 VR 玩家拉下 |
 | `FINAL` | VR 拉下拉桿 | Arduino 用伺服馬達打開實體炸彈的蓋子，蓋子裡的拆彈按鈕生效 |
-| `OVER` | `GAME_OVER` | 無（`STATE` 照常廣播，見 4.3） |
+| `OVER` | `GAME_OVER` | `START` 開新的一局（`STATE` 照常廣播，見 4.3） |
 
 **進入 `SYNC` 的條件**（樹莓派判斷）：下面三個同時成立才送 `STAGE,SYNC`，只滿足一部分就留在 `EXPLORE`。
 
@@ -84,6 +84,7 @@
 - **結尾關掉時**（`features.finale: false`）：`SOLVED,WIRES` 之後直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`、`FINAL`，倒數停在拔對線的那一刻。流程變成 `IDLE` → `EXPLORE` → `SYNC` → `DEFUSE` → `OVER`。
 - 不在目前階段的輸入一律忽略，不算失誤。例如 `SYNC` 階段按方向鈕、`EXPLORE` 階段拔線、`FINAL` 以外按拆彈按鈕。
 - 已經解除的模組，Arduino 自己鎖住，不再送 `SOLVED`／`FAIL`；Arduino 重開機後依 `STATE` 的 `solved_mask` 鎖回去。
+- `RESET` 任何階段都接受：結束目前這局（沒有勝負）、回到 `IDLE`（見 4.8）。
 - 拔線在 `DEFUSE` 之前不算；Arduino 在 `GAME_START` 時檢查 5 條線都插著，沒插好就在 LCD 提示，不用回報樹莓派。
 
 ### 3.2 其他事件代號
@@ -95,6 +96,8 @@
 | `TRAP` | PC（Unity） | `FAIL,<seq>,TRAP`：VR 玩家被尖刺球撞到（只在 `EXPLORE` 算，見 4.5） |
 | `UNLOCK` | PC（Unity） | `SOLVED,<seq>,UNLOCK`：VR 玩家拉下出口的拉桿（結尾開啟時才有） |
 | `FINAL` | Arduino | `SOLVED,<seq>,FINAL`：實體玩家按下蓋子裡的拆彈按鈕（結尾開啟時才有） |
+
+Unity 的 `START`、`RESET`（見 4.8）不是事件，是指令，不放在這張表；但一樣帶 `seq`、等 `ACK`。
 
 ## 4. 指令表
 
@@ -118,11 +121,11 @@
 
 ### 4.2 開局資料（樹莓派 → PC / Arduino）
 
-每局開始前依序送出：`MODULES` → `CFG,SERIAL` → `CFG`（每個啟用的模組一行）→ `MAP` → `POS`，然後才送 `GAME_START`。兩端都會收到全部的 `CFG`，用不到的忽略。
+樹莓派收到 Unity 的 `START`（見 4.8）後，依序送出：`MODULES` → `CFG,SERIAL` → `CFG`（每個啟用的模組一行）→ `MAP` → `POS`，然後才送 `GAME_START`。兩端都會收到全部的 `CFG`，用不到的忽略。
 
 **Unity 檢查開局資料有沒有收齊**（UDP 會掉包；Arduino 走 Serial 不用檢查）：
 
-1. Unity 記住這一局收到了哪些：`MODULES`、`CFG,SYNC`、`MAP`、`POS`，以及有沒有收到 `GAME_START`。**收到 `GAME_OVER` 時全部清掉**；`GAME_OVER` 也是 `OVER` 補送的最後一行，所以下一局的資料一定要重新收齊，不會拿上一局的 `MAP` 充數。
+1. Unity 記住這一局收到了哪些：`MODULES`、`CFG,SYNC`、`MAP`、`POS`，以及有沒有收到 `GAME_START`。**收到 `GAME_OVER`、或 `RESET` 回到 `IDLE` 時全部清掉**；`GAME_OVER` 也是 `OVER` 補送的最後一行，所以下一局的資料一定要重新收齊，不會拿上一局的 `MAP` 充數。
 2. 什麼時候檢查：收到 `GAME_START` 時；或是 `GAME_START` 本身掉了，收到的 `STATE` 階段已經不是 `IDLE`／`OVER`、但這局還沒收到 `GAME_START` 時。
 3. 四個裡面缺任何一個，就送 `HELLO`，樹莓派會補送整局資料（4.1）；補送後還缺，每秒最多再送一次，直到收齊。
 
@@ -186,11 +189,11 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 - PC 端以 `STATE` 中失誤數的增加觸發手把震動。
 - `SYNC` 時，樹莓派每次送 `STATE` 給 PC，後面接著送一次最新的 `POT`（見 4.6）。
 - UDP 上的 `GAME_OVER` 連送 3 次，接收端重複收到要忽略。
-- `GAME_OVER` 之後 `STATE` 照常廣播，一直送到下一局的 `GAME_START`：剩餘秒數停在結束時的值，階段是 `OVER`。
+- `GAME_OVER` 之後 `STATE` 照常廣播，一直送到下一局的 `GAME_START`（或 `RESET` 回到 `IDLE`）：剩餘秒數停在結束時的值，階段是 `OVER`。
 
 **Unity 漏收 `GAME_OVER` 時怎麼補抓勝負**（3 次都掉時，`STATE` 只看得出遊戲結束、看不出輸贏）：
 
-1. Unity 記住這一局有沒有收到 `GAME_OVER`。新的一局開始時清掉：收到 `GAME_START`，或 `GAME_START` 掉了、但收到的 `STATE` 階段已經變成 `EXPLORE` 以後。
+1. Unity 記住這一局有沒有收到 `GAME_OVER`。`RESET` 回到 `IDLE` 時，以及新的一局開始時清掉：收到 `GAME_START`，或 `GAME_START` 掉了、但收到的 `STATE` 階段已經變成 `EXPLORE` 以後。
 2. 收到的 `STATE` 階段是 `OVER`、但這局還沒收到 `GAME_OVER`：送 `HELLO`。之後每秒最多再送一次，直到收到 `GAME_OVER`。
 3. 樹莓派在 `OVER` 收到 `HELLO`，會在補送的最後加上 `GAME_OVER`（見 4.1）。
 
@@ -202,7 +205,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 |---|---|---|---|---|
 | `SOLVED` | Arduino／PC → RPi | `<seq>,<模組或事件>` | `SOLVED,12,BUTTON` | 模組解除，或 `UNLOCK`、`FINAL` 事件（3.2） |
 | `FAIL` | Arduino／PC → RPi | `<seq>,<模組或事件>` | `FAIL,13,MORSE` | 操作錯誤，或 `TRAP`（被尖刺球撞到） |
-| `ACK` | RPi → 發送方 | `<seq>` | `ACK,12` | 已收到事件 |
+| `ACK` | RPi → 發送方 | `<seq>` | `ACK,12` | 已收到事件（或 Unity 的 `START`／`RESET` 指令，見 4.8） |
 
 樹莓派收到後怎麼處理：
 
@@ -220,7 +223,8 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 
 - 樹莓派**依來源分開**記錄已處理過的 `seq`；重複收到時只回 `ACK`，不重複計算（否則一次失誤可能被算成兩次）。
 - Arduino 走 USB Serial，不會掉包，不用重送，但為了格式一致一樣帶 `seq`。
-- Unity 走 UDP（`FAIL,<seq>,TRAP`、`SOLVED,<seq>,UNLOCK`）：200 ms 內沒收到 `ACK` 就重送同一個 `seq`，最多 3 次。
+- Unity 的 `SOLVED`、`FAIL`、`START`、`RESET` 共用同一組遞增的 `seq`。
+- Unity 走 UDP（`FAIL,<seq>,TRAP`、`SOLVED,<seq>,UNLOCK`、`START,<seq>`、`RESET,<seq>`）：200 ms 內沒收到 `ACK` 就重送同一個 `seq`，最多 3 次。
 
 ### 4.5 平台移動
 
@@ -302,6 +306,35 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 
 摩斯碼沒啟用（`MODULES` 沒有 bit 1）時，`EXPLORE` 第 1 行改顯示 `FIND THE CLUES`。
 
+### 4.8 開局與重開（Unity → 樹莓派）
+
+| 指令 | 方向 | 參數 | 範例 | 說明 |
+|---|---|---|---|---|
+| `START` | PC → RPi | `<seq>` | `START,1` | 開新的一局。只在 `IDLE`、`OVER` 接受 |
+| `RESET` | PC → RPi | `<seq>` | `RESET,4` | 結束目前這局、回到 `IDLE`。任何階段都接受 |
+| `ACK` | RPi → PC | `<seq>` | `ACK,1` | 已收到；指令被忽略時也一樣回 |
+
+- 開局和重開都由 Unity 觸發（畫面上的選單或按鍵，怎麼操作由 VR 端決定）。實體炸彈沒有開局按鈕。
+- 送法照 4.4：`seq` 和 Unity 的 `SOLVED`／`FAIL` 共用同一組遞增編號；200 ms 內沒收到 `ACK,<seq>` 就重送同一個 `seq`，最多 3 次。樹莓派依 `seq` 去重。
+- 樹莓派**一定回 `ACK`**：這個階段不接受、指令被忽略時也一樣，Unity 才不會一直重送。有沒有真的開局或重開，看後面收到的 `GAME_START`、`STAGE`、`STATE`。
+
+**`START`**：
+
+1. 在 `IDLE` 或 `OVER` 收到：回 `ACK`，出新的一局（地圖、序號、各模組答案都重新隨機），照 4.2 的順序送給 PC 和 Arduino：`MODULES` → `CFG,SERIAL` → 各 `CFG` → `MAP` → `POS` → `GAME_START`，階段進入 `EXPLORE`。
+2. 其他階段收到：只回 `ACK`，不做任何事。遊戲中要重來，先送 `RESET`。
+3. Arduino 還沒連上也照樣開局；它連上送 `HELLO` 時，樹莓派會補送整局資料（4.1）。
+4. Unity 送出 `START` 後，照 4.2 檢查開局資料有沒有收齊；`GAME_START` 掉了的話，`STATE` 的階段變成 `EXPLORE` 也代表開局了。
+
+**`RESET`**：
+
+1. 不在 `IDLE` 時收到：回 `ACK`，結束目前這局（停止倒數，清掉失誤、`solved_mask`、平台位置、同步鎖計時和尖刺球冷卻）。**不送 `GAME_OVER`**（沒有勝負），改送：
+   - `STAGE,IDLE` 給 PC 和 Arduino；
+   - 接著馬上送一次 `STATE,<time_limit_sec>,0,0,IDLE,0,0`，之後照常廣播 `IDLE` 的 `STATE`（4.3）。
+2. 已經在 `IDLE` 時收到：只回 `ACK`。
+3. **Unity**：收到 `STAGE,IDLE`，或 `STAGE` 掉了、但收到的 `STATE` 階段變成 `IDLE`：回到開局前的畫面，清掉 4.2 的開局資料紀錄和 4.3「這局有沒有收到 `GAME_OVER`」的紀錄。
+4. **Arduino**：收到 `STAGE,IDLE`（或 `STATE` 的階段是 `IDLE`）：回到開局前的樣子。LCD 和 TM1637 顯示開局前的畫面、點矩陣不畫、失誤燈依 `STATE` 熄掉、蜂鳴器停止、結尾的蓋子關回去，所有輸入忽略。這一局的模組狀態（已解除、`CFG`、地圖）等下一局的開局資料送來時覆蓋。
+5. `RESET` 之後才送到的事件（例如還在路上的 `SOLVED`、`FAIL`）：照 3.1「不在目前階段的輸入一律忽略」，只回 `ACK`。
+
 ## 5. 時序範例
 
 ```mermaid
@@ -316,6 +349,9 @@ sequenceDiagram
     loop IDLE：握手後就開始廣播（PC 每 200 ms／Arduino 每 1 s）
         RPi->>PC: STATE,300,0,0,IDLE,0,0
     end
+    Note over PC: 操作者在 Unity 按開始
+    PC->>RPi: START,1
+    RPi->>PC: ACK,1
     Note over PC,ARD: 開局資料（PC 和 Arduino 都會收到）
     RPi->>ARD: MODULES,15
     RPi->>ARD: CFG,SERIAL,4827
@@ -335,8 +371,8 @@ sequenceDiagram
     RPi->>PC: POS,1,6
     RPi->>ARD: POS,1,6
     Note over PC: 尖刺球撞到 VR 玩家，之後無敵約 2 秒
-    PC->>RPi: FAIL,1,TRAP
-    RPi->>PC: ACK,1
+    PC->>RPi: FAIL,2,TRAP
+    RPi->>PC: ACK,2
     RPi->>ARD: STRIKE,1
     Note over RPi: 平台不退回，留在 (1,6)
     ARD->>RPi: SOLVED,1,BUTTON
@@ -371,8 +407,8 @@ sequenceDiagram
     Note over PC,ARD: UNLOCK：VR 拉桿解鎖（結尾開啟時）
     RPi->>PC: STAGE,UNLOCK
     RPi->>ARD: STAGE,UNLOCK
-    PC->>RPi: SOLVED,2,UNLOCK
-    RPi->>PC: ACK,2
+    PC->>RPi: SOLVED,3,UNLOCK
+    RPi->>PC: ACK,3
     Note over PC,ARD: FINAL：開蓋、按拆彈按鈕
     RPi->>PC: STAGE,FINAL
     RPi->>ARD: STAGE,FINAL
@@ -386,6 +422,13 @@ sequenceDiagram
     RPi->>PC: ACK,HELLO
     Note over PC,RPi: 補送整局資料、STAGE,OVER、STATE
     RPi->>PC: GAME_OVER,WIN,DEFUSED（連送 3 次）
+    Note over PC,ARD: OVER 之後：Unity 送 START 再開一局，或送 RESET 回到 IDLE（RESET 任何階段都能送）
+    PC->>RPi: RESET,4
+    RPi->>PC: ACK,4
+    RPi->>PC: STAGE,IDLE
+    RPi->>ARD: STAGE,IDLE
+    RPi->>PC: STATE,300,0,0,IDLE,0,0
+    RPi->>ARD: STATE,300,0,0,IDLE,0,0
 ```
 
 ## 6. 待決定
@@ -398,7 +441,7 @@ sequenceDiagram
 - [ ] 實體炸彈的蓋子怎麼做（伺服馬達直接推開小門，或當門閂、再用彈簧打開）；來不及做的備案：伺服馬達轉開一片擋板，拆彈按鈕平常就露在外面，`FINAL` 才有效
 - [ ] VR 出口拉桿放在哪裡、和同步鎖的拉桿是不是同一支
 - [ ] 謎題規則表（`manuals/puzzle-rules.md`）裡標「討論」的項目
-- [ ] 開局、重開由誰觸發（實體按鈕或 Unity 選單）
+- [x] 開局、重開由 Unity 觸發：`START`、`RESET`（2026-11-20 定案，見 4.8）
 - [ ] MAX78000 是否實作 `HELLO` 握手
 - [ ] 語音辨識信心值門檻
 - [ ] Unity 端如何設定樹莓派 IP（Inspector 欄位或設定檔）
@@ -427,11 +470,13 @@ sequenceDiagram
 | 被尖刺球碰到、退回上一格不算移進那一格，不會重新挑戰 | 2026-11-19 | 上一格可能也是尖刺球（剛挑戰成功、停在那裡）。退回是被動的，不是玩家選擇冒險；如果算新挑戰，一次被碰到可能接著再扣一次。**2026-11-20 起平台不再退回，這條不再適用** |
 | 尖刺球整場常駐在陷阱格、照軌跡晃動，範圍限制在自己那一格；平台移進去跟一般格子一樣，不凍結、不鎖方向鈕；Unity 整場判斷撞擊，撞到送 `FAIL,TRAP`（失誤 1 次、平台不退回），之後 VR 玩家無敵約 2 秒；樹莓派只在 `EXPLORE` 算，`trap.cooldown_ms` 內再收到不算；刪除 `TRAP` 訊息 | 2026-11-20 | 原本的挑戰要凍結平台、鎖方向鈕、計時、退回上一格，三端都要同步一段狀態，規則多也容易出錯。改成常駐之後，樹莓派只要處理「被撞到＝失誤」，Unity 自己播軌跡、判斷碰撞，不需要同步訊息。VR 玩家整場都要注意身邊的尖刺球，閃避的時間比只有挑戰那 3 秒長。無敵時間避免一次碰撞連扣好幾次；樹莓派的冷卻是保險，Unity 那邊出錯也不會連扣。晃動範圍限制在自己那格，出口和線索格才安全，平台停在 `E` 等同步鎖時不會被撞。Arduino ① 解析 `TRAP` 的程式先留著，之後的分支再清 |
 | 結尾可以用 `features.finale` 關掉：拔對線直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`／`FINAL`；開發期間摩斯碼和結尾都關 | 2026-11-20 | 跟砍摩斯碼（`features.morse`）同一種做法：開關只在樹莓派，Unity 和 Arduino 照收到的 `STAGE`、`GAME_OVER` 走，不用改。結尾要等第 2 顆伺服馬達、蓋子機構和 Mega（Arduino ⑧ 只在 Mega 上做），開發期間先關掉，其他部分就能先完整玩一局；12/3 判斷點落後時也可以直接不做 |
+| 開局、重開由 Unity 觸發：新增 `START,<seq>`（只在 `IDLE`、`OVER` 接受）和 `RESET,<seq>`（任何階段，結束這局、回到 `IDLE`），照 `SOLVED`／`FAIL` 帶 `seq`、等 `ACK`、重送；指令被忽略也回 `ACK`；`RESET` 送 `STAGE,IDLE` 加 `STATE`，不送 `GAME_OVER` | 2026-11-20 | demo 時操作者在 PC 前面，Unity 本來就有畫面可以做選單，實體炸彈不用再加按鈕。走 UDP 會掉包，所以照事件的方式帶 `seq`、等 `ACK`、重送；被忽略也回 `ACK`，Unity 才不會一直重送，結果看 `GAME_START`／`STAGE`／`STATE`。`RESET` 不是輸贏，所以不用 `GAME_OVER`；而且 Arduino 解析 `GAME_OVER` 時只認得 4 種原因，加一種就要改韌體。改送 `STAGE,IDLE` 加 `STATE`，現有韌體的 LCD 和 TM1637 就會回到開局前的畫面，`STAGE` 掉了也有 `STATE` 補上。只有 `IDLE`、`OVER` 能 `START`，避免遊戲中誤按就重開一局 |
 
 ## 變更紀錄
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v0.4 | 2026-11-20 | 開局與重開由 Unity 觸發：新增 `START,<seq>`、`RESET,<seq>`（4.8）；`RESET` 送 `STAGE,IDLE` 和 `STATE` 回到 `IDLE`，不送 `GAME_OVER`（3.1、3.2、4.2、4.3、4.4、第 5、6、7 節） |
 | v0.4 | 2026-11-20 | 結尾開關：`features.finale: false` 時拔對線直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`／`FINAL`；開發期間摩斯碼和結尾都關（第 3 節、3.1、3.2、4.3、4.4、第 5、7 節） |
 | v0.4 | 2026-11-20 | 尖刺球改版：整場常駐、照軌跡晃動（範圍限制在自己那格）；平台移進陷阱格不凍結、不鎖方向鈕；刪除 `TRAP` 訊息與 `trap.challenge_ms`、`trap.grace_ms`；Unity 整場判斷撞擊送 `FAIL,TRAP`，失誤 1 次、平台不退回、VR 玩家無敵約 2 秒；樹莓派只在 `EXPLORE` 算、加 `trap.cooldown_ms`（預設 2000）；點矩陣拿掉挑戰中的 8 Hz（3.1、3.2、4.2、4.3、4.4、4.5、第 5、6、7 節） |
 | v0.3 | 2026-11-19 | 依 repo 審查補充 Unity 那段 UDP 的補救規則：`HELLO` 沒收到 `ACK` 重送、超過 1 秒沒收到 `STATE` 重送 `HELLO`（4.1）；開局資料收齊檢查（4.2）；`IDLE` 也廣播 `STATE`、座標送 `0,0`（4.3）；收到 `ERR` 不回 `ERR`（第 2 節）；時序圖補上 `IDLE` 的 `STATE`。訊息格式都沒變，Arduino 韌體不用改 |
