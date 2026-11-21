@@ -202,8 +202,8 @@
 
 ## 要同步到別的地方
 
-- **PROTOCOL**：已寫進草稿（`CFG,SERIAL`、各 `CFG` 格式、同步鎖刻度換算與 ±0.5 格／1.5 秒、LCD 與失誤燈、結尾的 `UNLOCK`／`FINAL`；11/19 加上進入 `SYNC` 的條件、點矩陣閃法、`SYNC` 重送、`GAME_OVER` 補抓；v0.4 尖刺球改成常駐）。規則表改了要一起改。
-- **樹莓派**：`puzzles.py`（⑤）把上面四張表寫成資料，出題時查表。遊戲流程另外要做到：進入 `SYNC` 的三個條件、`SYNC` 時隨 `STATE` 重送 `POT`、`OVER` 收到 `HELLO` 補送 `GAME_OVER`、`FAIL,TRAP` 只在 `EXPLORE` 算並有 `trap.cooldown_ms` 冷卻（平台不退回）、`features.finale: false` 時拔對線直接 `GAME_OVER,WIN,DEFUSED`。
+- **PROTOCOL**：已寫進草稿（`CFG,SERIAL`、各 `CFG` 格式、同步鎖刻度換算與 ±0.5 格／1.5 秒、LCD 與失誤燈、結尾的 `UNLOCK`／`FINAL`；11/19 加上進入 `SYNC` 的條件、點矩陣閃法、`SYNC` 重送、`GAME_OVER` 補抓；v0.4 尖刺球改成常駐、Unity 開局與重開、拆彈鑰匙，v0.4 於 11/21 定案）。規則表改了要一起改。
+- **樹莓派**：`puzzles.py`（⑤）把上面四張表寫成資料，出題時查表。遊戲流程另外要做到：進入 `SYNC` 的三個條件、`SYNC` 時隨 `STATE` 重送 `POT`、`OVER` 收到 `HELLO` 補送 `GAME_OVER`、`FAIL,TRAP` 只在 `EXPLORE` 算並有 `trap.cooldown_ms` 冷卻（平台不退回）、`features.finale: false` 時拔對線直接 `GAME_OVER,WIN,DEFUSED`；`START`／`RESET`、用這局 `START` 的 `seq` 擋掉上一局晚到的事件、PC 的 `HELLO` 不清 `seq`、`LEVER`／`POT` 快取在 Arduino 的 `HELLO`、開新局、`RESET` 時清。
 - **Arduino**：按鈕判題（`TAP`／`HOLD`、1 秒門檻、看「正在顯示」的倒數）、摩斯閃法與旋鈕分檔、拔線開局檢查、點矩陣閃法（出口 E 雙閃，③ `feature/hw-dpad-matrix`）、拆彈鑰匙只認 `FINAL` 中的 OFF→ON（⑧；回到 `IDLE` 或收到 `GAME_START` 時關蓋）。
-- **Unity**：線索 1（序號短按／長按規則＋燈色表）、線索 2（A–Z 摩斯對照表＋單字頻率表）的牆面、出口房間的拔線表、門上 0–9 刻度與旋鈕目標、尖刺球常駐晃動與碰撞（撞到送 `FAIL,TRAP`，之後無敵約 2 秒）、出口拉桿（`SOLVED,UNLOCK`）；`SYNC` 時 `LEVER` 變化就送、沒變化每 200 ms 重送；`STATE` 是 `OVER` 但沒收到 `GAME_OVER` 時送 `HELLO`。
+- **Unity**：線索 1（序號短按／長按規則＋燈色表）、線索 2（A–Z 摩斯對照表＋單字頻率表）的牆面、出口房間的拔線表、門上 0–9 刻度與旋鈕目標、尖刺球常駐晃動與碰撞（撞到送 `FAIL,TRAP`，之後無敵約 2 秒）、出口拉桿（`SOLVED,UNLOCK`）；`SYNC` 時 `LEVER` 變化就送、沒變化每 200 ms 重送；`STATE` 是 `OVER` 但沒收到 `GAME_OVER` 時送 `HELLO`；`seq` 每次啟動從 Unix 毫秒開始（64-bit）、UDP 一個封包一行；送 `RESET`／`START` 前，進過 `DEFUSE` 的局提示把線插回去、進過 `FINAL` 再加上鑰匙。
 - **炸彈盒**：SG90 刻度貼紙改成 0–9（`hardware/enclosure/gen.py` 已改）、5 條線的顏色順序、3 顆失誤燈、結尾的小門（裡面放鑰匙）與面板上的鑰匙孔。
