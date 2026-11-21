@@ -74,7 +74,9 @@ void lcdBegin() {
 void lcdUpdate(uint32_t now) {
   (void)now;
   formatLcdLine1(target_[0], G, exploreText_);
-  formatLcdLine2(target_[1], (G.cfgMask & CFG_SERIAL) ? G.serial : "");   // 還沒收到序號：SERIAL ----
+  // 還沒收到序號、或在 IDLE（開機、RESET 之後的開局前畫面，PROTOCOL v0.4 4.8）：SERIAL ----
+  bool showSerial = (G.cfgMask & CFG_SERIAL) && G.stage != Stage::IDLE;
+  formatLcdLine2(target_[1], showSerial ? G.serial : "");
   drawSome();
 }
 

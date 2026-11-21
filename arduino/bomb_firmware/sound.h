@@ -15,4 +15,5 @@ enum class Sound : uint8_t { NONE, TICK, CHIME, STRIKE, WIN, LOSE };
 void soundBegin(uint8_t pin);
 void soundPlay(Sound s, uint32_t now);
 void soundUpdate(uint32_t now);
+void soundStop();      // 馬上停（RESET 回到 IDLE 時，PROTOCOL v0.4 4.8）
 Sound soundPlaying();   // 測試用

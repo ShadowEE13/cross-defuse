@@ -67,4 +67,10 @@ void soundUpdate(uint32_t now) {
   startNote(now);
 }
 
+void soundStop() {
+  if (pin_ == 0xFF) return;
+  noTone(pin_);
+  playing_ = Sound::NONE;
+}
+
 Sound soundPlaying() { return playing_; }
