@@ -161,7 +161,7 @@ git push                                 # 之後
 |---|---|
 | 只有**自己負責的資料夾**（見下表） | **可以自己合併**，不用等 Approve。合併前確認：沒有衝突、沒勾「先不要合併」、PR 模板的「怎麼測試的」有寫實際跑過的結果 |
 | 有**共用檔案**（第 8 節），或有**對方負責的資料夾** | **一定要對方 Approve** 才能合併（前提見下方） |
-| `dev` → `main` 的里程碑 PR | 照第 11 節，兩人都 Approve 才合併 |
+| `dev` → `main` 的里程碑 PR | 照第 11 節：兩人都實際跑過系統，對方 Approve 才合併 |
 
 | 誰負責 | 資料夾 |
 |---|---|
@@ -285,7 +285,7 @@ git push
 - `protocol/`（`PROTOCOL.md`）、`manuals/`（謎題規則）
 - 根目錄 `README.md`、`CONTRIBUTING.md`
 - `.github/`（PR 模板、Discord 通知）、`.gitignore`、`.gitattributes`
-- `docs/` 裡的報告與簡報（`final-report*`、`proposal.pdf`、`slides*`）
+- `docs/` 裡除了 `docs/dev-log/` 以外的所有檔案：報告與簡報（`final-report*`、`proposal.pdf`、`slides*`）、demo 影片、`SUBMISSION_CHECKLIST.md`、`docs/README.md`、`docs/images/`，之後新增的也算
 
 Unity 的 `Main.unity`、`ProjectSettings/`、`Packages/manifest.json` 在 `unity/` 裡，屬於 VR 端負責的資料夾；主場景只由 VR 端負責人修改（第 7 節）。
 
@@ -383,15 +383,15 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 | 標籤 | 日期 | 條件 |
 |---|---|---|
-| `v0.1` | 11/26 | Repo 結構、通訊協定草稿、定稿報告 |
-| `v0.5` | 12/3 | 核心 5 個模組完成、通過判斷點（之後才開始做選做模組） |
+| `v0.1` | 11/26 | 端到端打通：開局握手 → 倒數 → 實體 TM1637 和 VR 同步顯示秒數；定稿報告 |
+| `v0.5` | 12/3 | 判斷點：關掉摩斯碼和結尾，一局能從頭玩到尾，點矩陣／同步鎖／按鈕／拔線在實體硬體上可解，連玩 3 局不斷線（通過後再加結尾、摩斯碼和選做） |
 | `v0.9` | 12/13 | 整合測試完成、demo 影片 |
 | `v1.0-submission` | 12/14 18:00 前 | 繳交版本 |
 
 到達里程碑時，把 `dev` 合併進 `main`：
 
 1. GitHub 開 PR：**base 選 `main`**，compare 選 `dev`，標題寫 `release: v0.5`。
-2. 兩人各自 `git pull` 並實際跑一次系統，**兩人都 Approve 才合併**。
+2. 兩人各自 `git pull` 並實際跑一次系統。開 PR 的人在 PR 裡寫測試結果，**對方 Approve 後才合併**（GitHub 上開 PR 的人不能 Approve 自己的 PR，所以由對方 Approve、開 PR 的人寫測試結果，代表兩人都確認過）。
 3. 合併後打標籤。**標籤推上去之後不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請自己遵守。打之前先確認目前在剛合併的 commit 上：
 
    ```bash
