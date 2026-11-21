@@ -1,46 +1,257 @@
 # rpi-server/：樹莓派遊戲伺服器
 
-負責倒數計時、失誤次數、每局隨機屬性，並轉發 PC 與 Arduino / MAX78000 之間的訊息。指令格式見 [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)。
+遊戲的唯一狀態來源：倒數、失誤、每局隨機地圖、平台位置、模組是否解除，都由這裡決定；同時轉發 PC（Unity）與 Arduino（以及選做的 MAX78000）之間的訊息。指令格式見 [protocol/PROTOCOL.md](../protocol/PROTOCOL.md)。
+
+樹莓派不接任何 GPIO 元件（點矩陣接在 Arduino Mega 上），只跑 Python，所以**整支伺服器可以在 PC（Windows）上執行和測試**，最後再搬到樹莓派。
 
 ## 環境
 
 | 項目 | 版本 |
 |---|---|
-| Raspberry Pi 型號 | TODO |
-| OS | TODO（例如 Raspberry Pi OS Bookworm 64-bit） |
-| Python | TODO |
+| Raspberry Pi 型號 | Raspberry Pi 4 Model B Rev 1.5（4 GB），向實驗室借用 |
+| OS | 課程提供的映像：Raspberry Pi OS 2026-09-15（Debian 13 Trixie，64-bit，桌面版）；帳號 `rpi-class`、主機名稱 `rpi-01` |
+| Python | 3.10 以上（樹莓派上是 Trixie 內建的 3.13.5） |
+| 套件 | `requirements.txt`：pyserial、PyYAML；測試另外用 `requirements-dev.txt`：pytest |
 
-## 安裝與執行
+## 在 PC（Windows）上執行
+
+不需要任何硬體：用 `tools/fake_arduino.py` 假裝 Arduino、`tools/fake_unity.py` 假裝 Unity。VR 端開發時，可以把假 Unity 換成真的 Unity。
+
+第一次先建虛擬環境（在 `rpi-server/` 底下，Git Bash）：
 
 ```bash
 cd rpi-server
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp config.example.yaml config.yaml
-python server.py
+py -m venv .venv                   # 沒有 py（例如裝的是 Anaconda）就改用：python -m venv .venv
+source .venv/Scripts/activate      # PowerShell：.venv\Scripts\Activate.ps1；Anaconda Prompt／cmd：.venv\Scripts\activate
+pip install -r requirements-dev.txt
 ```
 
-Raspberry Pi OS Bookworm 之後不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。
+- 輸入 `python --version` 確認是 3.10 以上。
+- 啟用 `.venv` 之後，`python`、`pip` 用的都是 `.venv` 裡的（Anaconda 也一樣），套件不會裝進 conda 環境。
+
+之後每次開三個終端機（都要先 `cd rpi-server` 並啟用 `.venv`）：
+
+```bash
+python tools/fake_arduino.py       # 終端機 1：假 Arduino（等伺服器連進來）
+python server.py --debug           # 終端機 2：伺服器（--debug 才能用 start 開局，見下方「開局」）
+python tools/fake_unity.py         # 終端機 3：假 Unity（要測 Unity 時改成在 Unity 按 Play）
+```
+
+- 沒有 `config.yaml` 時，`server.py` 會直接用 `config.example.yaml`，裡面的 Arduino 預設就是 `socket://127.0.0.1:7000`（假 Arduino）。
+- 要接 USB 上的真 Arduino：`python server.py --arduino COM5`（COM 號碼在「裝置管理員 → 連接埠」查）。
+- Unity 端：樹莓派 IP 填 `127.0.0.1`（伺服器跟 Unity 在同一台電腦時）；伺服器在樹莓派上時填 `172.20.10.14`（見「在樹莓派上執行」）。Unity 和 `fake_unity.py` 都收 port 5006，同一台電腦一次只能開一個。
+- 第一次執行時，Windows 防火牆可能會跳出詢問，請允許 Python 使用私人網路。
+
+連線成功時，伺服器會印出：
+
+```
+INFO    io     arduino 握手完成
+INFO    game   Arduino 已連上
+INFO    io     pc 位址設為 127.0.0.1:5006
+INFO    game   PC 已連上
+```
+
+握手之後伺服器就一直廣播 `STATE`（PC 每 200 ms、Arduino 每 1 秒），開局前是 `STATE,300,0,0,IDLE,0,0`。
+
+兩支假程式的鍵盤操作（打完按 Enter）：
+
+| 輸入 | 送出 | 哪一支 |
+|---|---|---|
+| `start`／`reset` | `DEBUG,START`／`DEBUG,RESET`（見下方「開局」） | 兩支都可以 |
+| `fail BUTTON` | `FAIL,<自動編號>,BUTTON`（失誤 +1） | 假 Arduino（`BUTTON`、`MORSE`、`WIRES`、`FINAL` 只收 Arduino 送的） |
+| `fail TRAP`、`solved UNLOCK` | `FAIL,<自動編號>,TRAP`…… | 假 Unity（`TRAP`、`UNLOCK` 只收 PC 送的） |
+| `w` `a` `s` `d` | `DIR,UP`／`LEFT`／`DOWN`／`RIGHT` | 假 Arduino |
+| `h` | `HELLO` | 假 Unity |
+| 其他文字 | 原封不動送出，例如 `POT,50`；手打 `FAIL,1,BUTTON` 兩次可以測 seq 重送只回 `ACK` | 兩支都可以 |
+| `q` | 結束 | 兩支都可以 |
+
+- `STATE` 只在內容改變時印（倒數時大約每秒一行）；加 `--show-state` 每一行都印。
+- 兩支都用 UTF-8 送，打中文可以測伺服器收到亂碼時會不會回 `ERR,?…` 並繼續執行。
+
+## 開局（測試用：`DEBUG,START`）
+
+正式由誰開局還沒定（PROTOCOL 第 6 節「開局、重開由誰觸發」）。在那之前先用**除錯指令**，**只寫在這份 README，不在協定裡**：
+
+| 指令 | 什麼時候有效 | 結果 |
+|---|---|---|
+| `DEBUG,START` | `IDLE` 或 `OVER` | 開一局：送 `MODULES`、`GAME_START,<秒數>` 給 PC 和 Arduino，開始倒數 |
+| `DEBUG,RESET` | 任何時候 | 回到 `IDLE`（不送 `GAME_OVER`），重新開始廣播 `STATE,<秒數>,0,0,IDLE,0,0` |
+
+- 伺服器要加 `--debug` 才收；沒加的話只記 log、不理它（正式 demo 不要加）。
+- PC（UDP）或 Arduino（Serial）哪一端送都可以：假 Unity、假 Arduino 打 `start`；組員可以在 Unity 加一個測試按鍵送 `DEBUG,START\n`。
+- 遊戲中送 `DEBUG,START` 會被忽略（避免誤按），要重來先 `reset`。
+- **真的 Unity 開著時**（它佔了 port 5006，假 Unity 開不起來），用假 Unity 的遙控器模式送 `start`：
+
+  ```bash
+  python tools/fake_unity.py --remote                 # 伺服器在同一台電腦
+  python tools/fake_unity.py --remote --host <樹莓派 IP>
+  ```
+
+  遙控器模式不佔 5006、不送 `HELLO`，只把打的字送出去，收不到伺服器的回覆（回覆都送到 Unity）。
+
+### v0.1 端到端測試（倒數同步）
+
+1. 終端機 1：`python server.py --debug --arduino COM5`（真的 Arduino；還沒有就用假 Arduino）。
+2. Unity 按 Play（樹莓派 IP 填 `127.0.0.1`），應該收到 `ACK,HELLO`、`STATE,300,0,0,IDLE,0,0`。
+3. 終端機 2：`python tools/fake_unity.py --remote`，打 `start`。
+4. TM1637 和 VR 畫面一起從 05:00 往下數；倒數到 0 時兩邊都收到 `GAME_OVER,LOSE,TIME`（PC 連送 3 次）。
+
+## 目前做到哪（②）
+
+| 已經有 | 還沒有（做到那一步才加） |
+|---|---|
+| 握手（PC、Arduino；Arduino 開機的 `HELLO` 也回 `ACK,HELLO`） | `CFG`、`MAP`、`POS`（③⑤；開局資料目前只有 `MODULES`） |
+| 倒數；`STATE` 廣播（PC 200 ms、Arduino 1 s；`IDLE`、`OVER` 也送） | 平台移動（`DIR`）、尖刺球（`TRAP`、`FAIL,TRAP`）（③） |
+| `FAIL,<seq>,BUTTON`／`MORSE` → `STRIKE`；滿 3 次 `GAME_OVER,LOSE,STRIKES` | 同步鎖（`POT`、`LEVER`）（④） |
+| `SOLVED,<seq>,BUTTON`／`MORSE` → `solved_mask` | 進 `SYNC` 的條件、`DEFUSE`／`UNLOCK`／`FINAL`、拔線、勝利（⑤） |
+| 每個事件都回 `ACK,<seq>`；依來源記錄 seq，重送只回 `ACK`；收到 `HELLO` 清掉該來源的紀錄 | 正式的開局方式（PROTOCOL 第 6 節） |
+| 倒數歸零 `GAME_OVER,LOSE,TIME`（PC 連送 3 次） | |
+| 遊戲中收到 `HELLO` 補送開局資料＋`STAGE`＋`STATE`；`OVER` 時最後再補 `GAME_OVER` | |
+| 收到 `ERR` 只記 log、不回；送給 Arduino 的每行至少隔 5 ms | |
+
+給 VR 端：v0.1 還沒有 `MAP`、`POS`、`CFG,SYNC`，所以 PROTOCOL 4.2 的「開局資料收齊檢查」會一直判定缺資料、每秒送一次 `HELLO`。伺服器會照常回應，不會出錯，只是 log 比較多；③⑤ 之前可以先關掉這項檢查。
+
+## 在樹莓派上執行
+
+### 網路：iPhone 熱點、樹莓派固定 `172.20.10.14`
+
+- PC 和樹莓派都連 iPhone 熱點 `iPhoneOuO`（demo 也用這個；學校 Wi-Fi 可能擋裝置之間互連）。
+- 樹莓派在熱點上固定是 **`172.20.10.14`**，Unity 的樹莓派 IP 填這個。也可以用主機名稱 `rpi-01.local`。
+- iPhone：個人熱點打開「**最大化相容性**」。開樹莓派前先打開「個人熱點」畫面，等它連上再離開（新裝置第一次連要停在這個畫面；沒有裝置連著一陣子，熱點會停止廣播）。
+- **Windows 防火牆**：Windows 會把熱點當成「公用網路」，擋掉樹莓派送給 PC 的 UDP（5006）。症狀是樹莓派的 log 有 `pc 位址設為 172.20.10.x:5006`，PC 卻什麼都收不到。處理：設定 → 網路和網際網路 → Wi-Fi → `iPhoneOuO` →「網路設定檔類型」選**私人網路**；防火牆詢問時讓 Python 使用私人網路。
+- 確認連得到（PC 的 Git Bash）：`ping -4 172.20.10.14`、`ping -4 rpi-01.local`。
+
+固定 IP 的做法：iPhone 熱點的網段固定是 `172.20.10.0/28`，所以在熱點的連線設定加第二個固定位址（DHCP 照常拿另一個位址，設錯也不會斷線）；`autoconnect-priority` 讓熱點優先於實驗室 Wi-Fi。換成另一支 iPhone 的熱點時，先連上，再把 `iPhoneOuO` 換成新熱點的名稱重做一次：
+
+```bash
+sudo nmcli device wifi connect "<熱點名稱>" password "<密碼>"     # 新熱點才需要
+sudo nmcli connection modify iPhoneOuO ipv4.addresses 172.20.10.14/28 connection.autoconnect-priority 10
+sudo nmcli connection up iPhoneOuO
+hostname -I                     # 要看到 172.20.10.14
+```
+
+Android 熱點的網段每次開都可能不同，不能這樣固定，改用 `rpi-01.local`，或連進去後用 `hostname -I` 查 IP。
+
+**熱點出問題時（救援）**：用網路線直連筆電和樹莓派。樹莓派的有線網路固定是 `192.168.222.222`（課程設定，**不要改**）；筆電的有線網卡要手動設成同一段，課程用的是 `192.168.222.100`、子網路遮罩 `255.255.255.0`、不填閘道（Windows：設定 → 網路和網際網路 → 乙太網路 → IP 指派 → 編輯 → 手動）；在 Git Bash 跑 `ipconfig` 看「乙太網路」的 IPv4 可以確認。接好後 `ssh rpi-class@192.168.222.222`。
+
+### 連進樹莓派
+
+- 開發用 VS Code 的 Remote - SSH 擴充功能：F1 →「Remote-SSH: Connect to Host…」→「+ Add New SSH Host」→ `ssh rpi-class@172.20.10.14`。
+- Git Bash 打 `ssh` 出現 `command not found`：安裝 Git 時選了「Use external OpenSSH」，Git Bash 沒有附 ssh。改用 Windows 內建的 OpenSSH：
+
+  ```bash
+  echo 'export PATH="$PATH:/c/Windows/System32/OpenSSH"' >> ~/.bashrc
+  source ~/.bashrc
+  ssh -V                          # OpenSSH_for_Windows_...
+  ```
+
+- 樹莓派上的終端機提示字元是 `rpi-class@rpi-01:~ $`；在 VS Code 按 Ctrl+` 開。
+
+### 把程式放上去（第一次和每次更新都一樣）
+
+repo 是 private，不在借來的樹莓派上登入 GitHub、`git clone`，改成從 PC 傳 dev 的 `rpi-server/` 過去。
+
+PC（Git Bash，在 repo 根目錄）：
+
+```bash
+git fetch origin
+git log -1 --oneline origin/dev                       # 確認版本
+git -c core.autocrlf=false archive -o ~/rpi-server.tar origin/dev rpi-server
+scp ~/rpi-server.tar rpi-class@172.20.10.14:          # 最後的冒號不能漏
+```
+
+樹莓派：
+
+```bash
+mkdir -p ~/cross-defuse
+tar -xf ~/rpi-server.tar -C ~/cross-defuse && rm ~/rpi-server.tar
+```
+
+- `git archive` 打包的是 GitHub 上 dev 的版本，PC 上的 `.venv`、log、還沒 commit 的改動都不會帶過去；不用切分支。
+- 一定要加 `-c core.autocrlf=false`，不然 Windows 上打包出來的檔案是 CRLF 換行。
+- 更新時重做一次就好：樹莓派上的 `.venv`、`config.yaml`、`logs/` 不在壓縮檔裡，會保留。dev 刪掉的檔案不會跟著刪，要自己刪。
+
+### 第一次安裝與執行
+
+```bash
+cd ~/cross-defuse/rpi-server
+python3 -m venv .venv
+source .venv/bin/activate          # 每開一個新的終端機都要先 cd 再啟用
+pip install -r requirements-dev.txt
+python -m pytest -q                # 預期 60 passed
+cp config.example.yaml config.yaml # 接 Mega 時把 serial.arduino.port 改成 /dev/serial/by-id/...
+python server.py --debug
+```
+
+- Raspberry Pi OS Bookworm 之後（Trixie 也一樣）不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。`pip install` 需要網路，熱點要開著。
+- 只要執行、不跑測試的話，裝 `requirements.txt` 就夠了。
+- 還沒有 Mega 時，在樹莓派上另開一個終端機跑 `python tools/fake_arduino.py`，PC 上跑 `python tools/fake_unity.py --host 172.20.10.14`，打 `start` 開局。失誤要從**假 Arduino** 打 `fail BUTTON`（中間是空格；從假 Unity 送會被忽略，只回 `ACK`）。
+- 查詢序列埠：`ls /dev/serial/by-id/`。用 by-id 的路徑比 `/dev/ttyACM0` 穩定，不會因為插拔順序不同而讓 Arduino 和 MAX78000 對調。
+- 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入（`groups` 要看得到 `dialout`）。
+- 供電：`vcgencmd get_throttled` 要是 `throttled=0x0`（`0x50000` 代表開機後曾經電壓不足，`0x50005` 是現在就不足）。11/20 實測：原廠變壓器、5V 2A 行動電源只跑伺服器時都是 `0x0`；正式的行動電源口 A 要能給 5V 3A，接上 Mega 和所有模組後要再測一次。
+- 拔電前先 `sudo poweroff`，等綠燈不再閃。
+- TODO（⑥）：開機自動啟動（systemd）。
 
 ## 設定檔
 
 `config.yaml` 存放序列埠與網路設定，**不會被 commit**（已列在 `.gitignore`）。新增設定項目時，記得同步更新 `config.example.yaml`。
 
-選做模組（語音迷宮、摩斯閃光）的開關在 `features`：沒做完或不穩定就設成 `false`，樹莓派會用 `MODULES` 指令通知各端這局不啟用它（見 [protocol/PROTOCOL.md](../protocol/PROTOCOL.md) 第 3 節）。
+| 參數 | 說明 |
+|---|---|
+| `--config <檔案>` | 指定設定檔（預設 `config.yaml`，沒有就用 `config.example.yaml`） |
+| `--arduino <位置>` | 覆蓋 `serial.arduino.port`，例如 `COM5`、`socket://127.0.0.1:7000` |
+| `--log-level DEBUG` | 終端機也印出 `STATE`、`POT`、`LEVER` 這些頻繁的訊息 |
+| `--debug` | 接受除錯指令 `DEBUG,START`、`DEBUG,RESET`（見「開局」）；正式 demo 不要加 |
 
-查詢序列埠：
+`config.example.yaml` 裡跟遊戲有關的設定：
+
+| 設定 | 預設 | 說明 |
+|---|---|---|
+| `game.time_limit_sec` | 300 | 倒數秒數；開局前的 `STATE` 也送這個值 |
+| `game.max_strikes` | 3 | 失誤上限 |
+| `game.state_interval_ms`／`arduino_state_interval_ms` | 200／1000 | `STATE` 廣播週期 |
+| `features.morse` | true | 砍掉摩斯碼時改 false，`MODULES` 從 15 變 13 |
+| `serial.arduino.line_gap_ms` | 5 | 連續送好幾行給 Arduino 時，每行至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes） |
+
+每次啟動都會在 `logs/` 開一個新的 log 檔，完整記錄每一行收發（含時間），debug 時看這個。`*.log` 不會被 commit。
+
+## 測試
 
 ```bash
-ls /dev/serial/by-id/
+python -m pytest
 ```
 
-用 `/dev/serial/by-id/...` 的路徑比 `/dev/ttyACM0` 穩定，不會因為插拔順序不同而讓 Arduino 和 MAX78000 對調。
+不需要硬體：
+
+- `tests/test_game.py`：遊戲邏輯（倒數、`STATE` 週期、失誤、seq、`GAME_OVER`、`HELLO` 補送），時間用假的，不用等。
+- `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `DEBUG,START` → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓），約 5 秒跑完。
+
+## 架構
+
+```
+讀取執行緒（UDP／Arduino／MAX78000）──▶ queue ──▶ 主迴圈（每 20 ms）
+                                                 ├─ game.handle(來源, 訊息, 時間)
+                                                 └─ game.tick(時間)
+                                                       ↓ 回傳「要送什麼、送給誰」
+                                                    由各連線送出
+```
+
+- 每條連線一條讀取執行緒；遊戲邏輯只在主迴圈裡跑，不用處理鎖。
+- 收到看不懂的行（含中文、亂碼）回 `ERR,<原始內容>`，原始內容只留可列印的 ASCII，其他換成 `?`。主迴圈處理每個事件時都會接住例外：記進 log、略過這一筆，伺服器繼續跑（demo 時當掉＝整局重來）。
+- `crossdefuse/game.py` 只有邏輯，不碰網路和序列埠，所以可以直接用 pytest 測。
+- 序列埠用 pyserial 的 `serial_for_url()` 開，所以 `/dev/serial/by-id/...`、`COM5`、`socket://...` 都能用，程式不用改。
 
 ## 檔案
 
 | 檔案 | 說明 |
 |---|---|
-| `server.py` | 主程式（TODO） |
-| `requirements.txt` | Python 套件 |
+| `server.py` | 進入點：讀設定、開連線、跑主迴圈、回覆 `ERR` |
+| `crossdefuse/protocol.py` | 一行指令的解析與組字串 |
+| `crossdefuse/links.py` | UDP（PC）與 USB Serial（Arduino、MAX78000）：握手、斷線重連、送出佇列（每行間隔） |
+| `crossdefuse/game.py` | 遊戲狀態機：階段、倒數、`STATE`、失誤、seq、`GAME_OVER`、`HELLO` 補送（地圖、同步鎖等依序加入，見「目前做到哪」） |
+| `tools/fake_arduino.py` | 假 Arduino（鍵盤操作） |
+| `tools/fake_unity.py` | 假 Unity（鍵盤操作；`--remote` 當遙控器） |
+| `tools/keys.py` | 兩支假程式共用的快捷鍵 |
+| `tests/` | pytest |
 | `config.example.yaml` | 設定檔範本 |
+| `requirements.txt`／`requirements-dev.txt` | Python 套件 |
