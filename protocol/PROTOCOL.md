@@ -117,7 +117,7 @@ Unity 的 `START`、`RESET`（見 4.8）不是事件，是指令，不放在這�
 - **Unity 的 `HELLO` 重送**（UDP 會掉包；`HELLO` 掉了，樹莓派就不知道 PC 的位址，什麼都送不過去）：
   1. 送出 `HELLO` 後 1 秒內沒收到 `ACK,HELLO`，就再送一次，每秒一次，直到收到。
   2. 握手成功後，**任何階段**（包括 `IDLE`、`OVER`）超過 1 秒沒收到 `STATE`，就當作斷線，回到第 1 步重新送 `HELLO`。樹莓派中途重開機時會忘記 PC 的位址，靠這條連回來；樹莓派握手後就一直廣播 `STATE`（見 4.3），所以正常時不會觸發。
-- 樹莓派收到 `HELLO` 時，清除該來源的 `seq` 紀錄（見 4.4），因為對方可能剛重新啟動。`IDLE` 時收到 `HELLO` 只回 `ACK,HELLO`（還沒有這一局的資料可以補送）。
+- 樹莓派收到 `HELLO` 時，清除該來源的 `seq` 紀錄（見 4.4），因為對方可能剛重新啟動、`seq` 從頭算；PC 的 `HELLO` 也一起清掉「這局 `START` 的 `seq`」（4.8）。**這是唯一會清 `seq` 紀錄的時候**，開新局不清。`IDLE` 時收到 `HELLO` 只回 `ACK,HELLO`（還沒有這一局的資料可以補送）。
 - **遊戲進行中收到 `HELLO`**（Unity 或 Arduino 重開、剛連上，或 Unity 發現開局資料沒收齊），樹莓派回 `ACK` 後，把這一局的資料重送給對方：`MODULES`、所有 `CFG`、`MAP`、`POS`、`STAGE`，接著立刻送一次 `STATE`（倒數與失誤）。Unity 怎麼檢查開局資料有沒有收齊，見 4.2。
 - **`OVER` 階段收到 `HELLO`**：一樣回 `ACK,HELLO`，照上一條補送整局資料和 `STATE`（`STAGE` 是 `OVER`），最後再送 `GAME_OVER`（對 PC 一樣連送 3 次）。用途：Unity 漏收 `GAME_OVER` 時補抓勝負與原因（見 4.3）；Arduino 在 `OVER` 時重開機，也能知道 LCD 要顯示 `DEFUSED` 還是 `BOOM`。
 
@@ -223,9 +223,10 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 
 `seq` 是發送端自己遞增的編號：
 
-- 樹莓派**依來源分開**記錄已處理過的 `seq`；重複收到時只回 `ACK`，不重複計算（否則一次失誤可能被算成兩次）。
+- 樹莓派**依來源分開**記錄已處理過的 `seq`；重複收到時只回 `ACK`，不重複計算（否則一次失誤可能被算成兩次）。**開新局（`START`、`GAME_START`）時不清**這份紀錄，只有收到該來源的 `HELLO` 才清（4.1）。
 - Arduino 走 USB Serial，不會掉包，不用重送，但為了格式一致一樣帶 `seq`。
-- Unity 的 `SOLVED`、`FAIL`、`START`、`RESET` 共用同一組遞增的 `seq`。
+- Unity 的 `SOLVED`、`FAIL`、`START`、`RESET` 共用同一組遞增的 `seq`，**整段連線期間只增不減**：開新局、`RESET` 都不歸零，只有 Unity 程式重開才從頭算（重開後會先送 `HELLO`，樹莓派就清掉舊紀錄）。
+- **上一局的事件晚到**：樹莓派記住開這局的那個 `START` 的 `seq`。之後 PC 送來的 `SOLVED`、`FAIL`、`RESET` 只要 `seq` 比它小，就是上一局的，只回 `ACK`、不處理（見 4.8）。
 - Unity 走 UDP（`FAIL,<seq>,TRAP`、`SOLVED,<seq>,UNLOCK`、`START,<seq>`、`RESET,<seq>`）：200 ms 內沒收到 `ACK` 就重送同一個 `seq`，最多 3 次。
 
 ### 4.5 平台移動
@@ -317,12 +318,14 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 | `ACK` | RPi → PC | `<seq>` | `ACK,1` | 已收到；指令被忽略時也一樣回 |
 
 - 開局和重開都由 Unity 觸發（畫面上的選單或按鍵，怎麼操作由 VR 端決定）。實體炸彈沒有開局按鈕。
-- 送法照 4.4：`seq` 和 Unity 的 `SOLVED`／`FAIL` 共用同一組遞增編號；200 ms 內沒收到 `ACK,<seq>` 就重送同一個 `seq`，最多 3 次。樹莓派依 `seq` 去重。
+- 送法照 4.4：`seq` 和 Unity 的 `SOLVED`／`FAIL` 共用同一組遞增編號，整段連線期間只增不減（開新局也不歸零）；200 ms 內沒收到 `ACK,<seq>` 就重送同一個 `seq`，最多 3 次。樹莓派依 `seq` 去重，開新局時不清 `seq` 紀錄。
+- Unity 送出 `RESET` 或 `START` 之後，可以直接放棄上一局還在等 `ACK` 的事件（不用再重送）。就算它們晚到，樹莓派也會認出是上一局的（見下方 `RESET` 第 5 點）。
+- **確認鑰匙已放回**：這局有開過小門（進過 `FINAL`）的話，Unity 在送 `RESET`（重設）和 `START`（再玩一局）之前，先在畫面提示操作者確認鑰匙已轉回 OFF、拔出來放回小門，操作者確認後才送。蓋子在回到 `IDLE` 或收到 `GAME_START` 時就會關上，鑰匙沒放回就會被關在外面。結尾關掉、或這局沒進到 `FINAL` 時不用提示。
 - 樹莓派**一定回 `ACK`**：這個階段不接受、指令被忽略時也一樣，Unity 才不會一直重送。有沒有真的開局或重開，看後面收到的 `GAME_START`、`STAGE`、`STATE`。
 
 **`START`**：
 
-1. 在 `IDLE` 或 `OVER` 收到：回 `ACK`，出新的一局（地圖、序號、各模組答案都重新隨機），照 4.2 的順序送給 PC 和 Arduino：`MODULES` → `CFG,SERIAL` → 各 `CFG` → `MAP` → `POS` → `GAME_START`，階段進入 `EXPLORE`。
+1. 在 `IDLE` 或 `OVER` 收到：回 `ACK`，記住這個 `START` 的 `seq`（「這局 `START` 的 `seq`」，用來認出上一局晚到的事件），出新的一局（地圖、序號、各模組答案都重新隨機），照 4.2 的順序送給 PC 和 Arduino：`MODULES` → `CFG,SERIAL` → 各 `CFG` → `MAP` → `POS` → `GAME_START`，階段進入 `EXPLORE`。
 2. 其他階段收到：只回 `ACK`，不做任何事。遊戲中要重來，先送 `RESET`。
 3. Arduino 還沒連上也照樣開局；它連上送 `HELLO` 時，樹莓派會補送整局資料（4.1）。
 4. Unity 送出 `START` 後，照 4.2 檢查開局資料有沒有收齊；`GAME_START` 掉了的話，`STATE` 的階段變成 `EXPLORE` 也代表開局了。
@@ -335,7 +338,10 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
 2. 已經在 `IDLE` 時收到：只回 `ACK`。
 3. **Unity**：收到 `STAGE,IDLE`，或 `STAGE` 掉了、但收到的 `STATE` 階段變成 `IDLE`：回到開局前的畫面，清掉 4.2 的開局資料紀錄和 4.3「這局有沒有收到 `GAME_OVER`」的紀錄。
 4. **Arduino**：收到 `STAGE,IDLE`（或 `STATE` 的階段是 `IDLE`）：回到開局前的樣子。LCD 和 TM1637 顯示開局前的畫面、點矩陣不畫、失誤燈依 `STATE` 熄掉、蜂鳴器停止、結尾的蓋子關回去（鑰匙要先轉回 OFF、拔出來放回小門），所有輸入忽略。這一局的模組狀態（已解除、`CFG`、地圖）等下一局的開局資料送來時覆蓋。
-5. `RESET` 之後才送到的事件（例如還在路上的 `SOLVED`、`FAIL`）：照 3.1「不在目前階段的輸入一律忽略」，只回 `ACK`。
+5. **上一局晚到的事件**（例如還在路上的 `FAIL`、重送的 `RESET`）：
+   - 還在 `IDLE`（新的一局還沒開始）時到：照 3.1「不在目前階段的輸入一律忽略」，只回 `ACK`；重送的 `RESET` 在 `IDLE` 本來就只回 `ACK`。
+   - 新的一局已經開始才到：`seq` 一定比這局 `START` 的 `seq` 小（Unity 的 `seq` 只增不減），樹莓派只回 `ACK`、不處理，不會算到新的一局（不會多一次失誤，也不會把新的一局 `RESET` 掉）。
+   - 已經處理過的 `seq`（例如上一局 `START` 的重送）：`seq` 紀錄開新局時沒清，照 4.4 只回 `ACK`，不會再開一局。
 
 ## 5. 時序範例
 
@@ -474,11 +480,14 @@ sequenceDiagram
 | 結尾可以用 `features.finale` 關掉：拔對線直接 `GAME_OVER,WIN,DEFUSED`，不進 `UNLOCK`／`FINAL`；開發期間摩斯碼和結尾都關 | 2026-11-20 | 跟砍摩斯碼（`features.morse`）同一種做法：開關只在樹莓派，Unity 和 Arduino 照收到的 `STAGE`、`GAME_OVER` 走，不用改。結尾要等第 2 顆伺服馬達、蓋子機構和 Mega（Arduino ⑧ 只在 Mega 上做），開發期間先關掉，其他部分就能先完整玩一局；12/3 判斷點落後時也可以直接不做 |
 | 開局、重開由 Unity 觸發：新增 `START,<seq>`（只在 `IDLE`、`OVER` 接受）和 `RESET,<seq>`（任何階段，結束這局、回到 `IDLE`），照 `SOLVED`／`FAIL` 帶 `seq`、等 `ACK`、重送；指令被忽略也回 `ACK`；`RESET` 送 `STAGE,IDLE` 加 `STATE`，不送 `GAME_OVER` | 2026-11-20 | demo 時操作者在 PC 前面，Unity 本來就有畫面可以做選單，實體炸彈不用再加按鈕。走 UDP 會掉包，所以照事件的方式帶 `seq`、等 `ACK`、重送；被忽略也回 `ACK`，Unity 才不會一直重送，結果看 `GAME_START`／`STAGE`／`STATE`。`RESET` 不是輸贏，所以不用 `GAME_OVER`；而且 Arduino 解析 `GAME_OVER` 時只認得 4 種原因，加一種就要改韌體。改送 `STAGE,IDLE` 加 `STATE`，現有韌體的 LCD 和 TM1637 就會回到開局前的畫面，`STAGE` 掉了也有 `STATE` 補上。只有 `IDLE`、`OVER` 能 `START`，避免遊戲中誤按就重開一局 |
 | 結尾的拆彈按鈕改成鑰匙開關（保持型，只有 OFF 才拔得出鑰匙）：鑰匙關在小門裡，開蓋後插進面板的鑰匙孔轉到 ON 通關；只認 `FINAL` 中的 OFF→ON；每局結束鑰匙轉回 OFF、放回小門，`RESET` 才關蓋；LCD 顯示 `TURN THE KEY` | 2026-11-21 | 硬體對話提出：鑰匙要先從小門裡拿出來才能用，開蓋這一步有實際作用，比按鈕更有拆彈的感覺；保持型開關停在 ON 不會彈回，所以只認 OFF→ON 的變化，不看目前位置，上一局沒轉回去也不會一開蓋就通關。鑰匙要放回小門才能關蓋，所以關蓋放在 `RESET`（操作者確認過才送）。訊息格式不變，照舊 `SOLVED,<seq>,FINAL` |
+| 上一局晚到的事件：樹莓派記住開這局的 `START` 的 `seq`，PC 之後送來的 `SOLVED`／`FAIL`／`RESET` 只要 `seq` 比它小就只回 `ACK`；Unity 的 `seq` 整段連線只增不減；`seq` 紀錄開新局時**不清**，只有收到 `HELLO` 才清 | 2026-11-21 | PR #14 review：`RESET` 之後 Unity 放棄重送上一局的事件，但已經在路上的 `FAIL` 或重送的 `RESET`，可能等新的一局開始才到，會被算成新一局的失誤，或把新的一局 `RESET` 掉。Unity 的 `seq` 只增不減，所以「比這局 `START` 小」就一定是上一局送的，不用加新欄位、訊息格式不變。開新局不清 `seq` 紀錄，是因為清掉之後，上一局已經處理過的 `START`、`RESET` 的重送晚到，會被當成新的指令再處理一次（例如 `RESET` 後才到的舊 `START` 重送又開了一局）。樹莓派 ② 目前收到 `GAME_START` 會清掉 `seq` 紀錄，照 v0.4 實作時要改成只在 `HELLO` 清。`HELLO` 還是要清，因為 Unity 重開後 `seq` 從頭算，不清的話它的事件都會被當成舊的 |
+| 這局有開過小門時，Unity 在 `RESET`（重設）和 `START`（再玩一局）之前先提示操作者確認鑰匙已轉回 OFF、放回小門 | 2026-11-21 | PR #14 review：從 `OVER` 直接再玩一局，Arduino 收到 `GAME_START` 也會關蓋，鑰匙沒放回就會被關在外面。操作者在 PC 前面，由 Unity 提示最直接；只在進過 `FINAL` 的局提示，平常開局不多一步 |
 
 ## 變更紀錄
 
 | 版本 | 日期 | 內容 |
 |---|---|---|
+| v0.4 | 2026-11-21 | 依 PR #14 review：上一局晚到的事件用「這局 `START` 的 `seq`」認出來、只回 `ACK`；Unity 的 `seq` 整段連線只增不減，開新局時不清 `seq` 紀錄（只有 `HELLO` 才清）；Unity 送出 `RESET`／`START` 後可以放棄上一局的事件；有開過小門的局，Unity 在 `RESET`／`START` 前先提示確認鑰匙已放回（4.1、4.4、4.8、第 7 節）。訊息格式不變 |
 | v0.4 | 2026-11-21 | 第 3 節模組表的按鈕改成實際零件（φ25 紅色蘑菇頭按鈕＋燈條）。訊息格式不變 |
 | v0.4 | 2026-11-21 | 結尾的拆彈按鈕改成鑰匙開關：只認 `FINAL` 中的 OFF→ON，`FINAL` 以外轉鑰匙忽略；每局結束鑰匙轉回 OFF、放回小門，`RESET` 才關蓋；LCD 第 1 行 `PRESS THE BUTTON` 改成 `TURN THE KEY`（第 1 節、3.1、3.2、4.3、4.7、4.8、第 5、6、7 節）。訊息格式不變 |
 | v0.4 | 2026-11-20 | 開局與重開由 Unity 觸發：新增 `START,<seq>`、`RESET,<seq>`（4.8）；`RESET` 送 `STAGE,IDLE` 和 `STATE` 回到 `IDLE`，不送 `GAME_OVER`（3.1、3.2、4.2、4.3、4.4、第 5、6、7 節） |
