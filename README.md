@@ -158,7 +158,7 @@ git checkout v1.0-submission   # 繳交版本（開發中的版本在 dev）
 
 網路、傳檔和第一次安裝的完整步驟見 [rpi-server/README.md](rpi-server/README.md)。重點：
 
-- PC 和樹莓派連同一個手機熱點；樹莓派在 iPhone 熱點上固定是 `172.20.10.14`（也可以用 `rpi-01.local`）。
+- PC 和樹莓派連同一個手機熱點；樹莓派在 iPhone 熱點上固定是 `172.20.10.14`（SSH 也可以用 `rpi-01.local`，但 Unity 目前只能填 IP）。
 - Windows 要把熱點的網路設定檔設成**私人網路**，不然防火牆會擋掉樹莓派送給 PC 的 UDP。
 
 ```bash
@@ -187,7 +187,7 @@ INFO    game   PC 已連上
 
 1. Unity Hub → **Add project from disk** → 選 `unity/CrossDefuseVR/`（Unity 6000.6.0f1）。
 2. 開啟 `Assets/_Project/Scenes/Main.unity`。
-3. 在 `CountdownText` 的 **Server Countdown → Server Address** 填樹莓派 IP：`172.20.10.14`（伺服器在同一台 PC 上時填 `127.0.0.1`）。
+3. 在 `CountdownText` 的 **Server Countdown → Server Address** 填樹莓派 IP：`172.20.10.14`（伺服器在同一台 PC 上時填 `127.0.0.1`）。只能填 IPv4 位址，不能填 `rpi-01.local`。
 4. TODO（VR 負責人補上）：頭盔進入 Quest Link 模式。
 5. 按 **Play**。等待 `STATE` 時畫面顯示 `--:--`，連上後顯示 `05:00`。
 
@@ -197,7 +197,7 @@ INFO    game   PC 已連上
 2. 在 Unity 按「開始」：Unity 送 `START`，樹莓派開局，TM1637 和 VR 一起從 05:00 往下數。
 3. 結束後照[一局怎麼玩](#一局怎麼玩)的「每局結束」把鑰匙和線放回去，再按「重設」或「再玩一局」。
 
-> 樹莓派改成 v0.4 之前，開局先用除錯指令：伺服器加 `--debug`，在假 Unity 打 `start`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。
+> 樹莓派和 Unity 都改成 v0.4 之前，開局先用除錯指令：伺服器加 `--debug`，在假 Unity 打 `start`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。
 
 ## 測試
 
