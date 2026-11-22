@@ -96,7 +96,7 @@ flowchart LR
 |---|---|---|
 | 通訊協定 | v0.4 定案（PR #14） | 試玩後調數值 |
 | Arduino | ① 韌體骨架（PR #8）、② 倒數／LCD／失誤燈／蜂鳴器（PR #12）、③ 方向鈕＋點矩陣（PR #18），都在 Mega 上實機測過 | ④ 同步鎖 → ⑤ 按鈕 → ⑥ 拔線 → ⑦ 全部模組一起接 → ⑧ 結尾 → ⑨ 摩斯碼 |
-| 樹莓派 | ① 伺服器骨架（PR #10）、② 遊戲迴圈：倒數、`STATE`、失誤、`GAME_OVER`（PR #11）；實機部署（PR #17） | 照 v0.4 更新（`START`／`RESET`、尖刺球、`features.finale`）→ ③ 地圖與平台 → ④ 同步鎖 → ⑤ 階段與出題 → ⑥ 開機自動啟動 |
+| 樹莓派 | ① 伺服器骨架（PR #10）、② 遊戲迴圈：倒數、`STATE`、失誤、`GAME_OVER`（PR #11）；實機部署（PR #17）；協定 v0.4：Unity 送 `START`／`RESET`、尖刺球冷卻、`features.finale`（PR #22）；③ 地圖與平台：隨機地圖、`MAP`／`POS`、方向鈕移動平台（PR #23） | ④ 同步鎖 → ⑤ 階段與出題 → ⑥ 開機自動啟動 |
 | 硬體 | 零件表、供電、接線表（PR #19） | 炸彈盒：量尺寸重畫開孔 → 紙板版 → 正式版 |
 | VR | Unity 專案建立、接收 `STATE` 同步倒數（PR #20，Windows 本機用假 Arduino 測過） | TODO（VR 負責人補上） |
 
@@ -197,13 +197,13 @@ INFO    game   PC 已連上
 2. 在 Unity 按「開始」：Unity 送 `START`，樹莓派開局，TM1637 和 VR 一起從 05:00 往下數。
 3. 結束後照[一局怎麼玩](#一局怎麼玩)的「每局結束」把鑰匙和線放回去，再按「重設」或「再玩一局」。
 
-> 樹莓派和 Unity 都改成 v0.4 之前，開局先用除錯指令：伺服器加 `--debug`，在假 Unity 打 `start`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。
+> Unity 還沒改成 v0.4 之前，開局先用假 Unity 送：伺服器照常啟動，在假 Unity 打 `start`（送 `START`）；或伺服器加 `--debug`，用 `fake_unity.py --remote` 打 `start`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。
 
 ## 測試
 
 | 對象 | 怎麼測 | 需要硬體嗎 |
 |---|---|---|
-| 樹莓派伺服器 | `cd rpi-server && python -m pytest`（遊戲邏輯、連線、亂碼、整局流程） | 不用 |
+| 樹莓派伺服器 | `cd rpi-server && python -m pytest`（遊戲邏輯、地圖生成、連線、亂碼、整局流程） | 不用 |
 | Arduino 韌體 | `bash arduino/tests/run.sh`（g++ 編 Mega、Uno 腳位各一次，Linux／WSL／MSYS2） | 不用 |
 | Arduino 接線 | Wokwi 模擬（[arduino/wokwi/README.md](arduino/wokwi/README.md)） | 不用 |
 | Arduino 實機 | Serial Monitor 手打指令；`arduino/tools/serial_burst.py` 壓力測試（看 `loopmax_us` 要在 5000 以內） | Mega |
@@ -255,7 +255,9 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤
 | `feature/hw-enclosure` | 零件表、供電、接線表、炸彈盒 | 進行中（PR #9、#13、#16、#19 已合併） |
 | `feature/rpi-server-base` | 樹莓派 ① 伺服器骨架、握手、假 Arduino／假 Unity | 已合併（PR #10） |
 | `feature/rpi-game-loop` | 樹莓派 ② 倒數、`STATE`、失誤、`GAME_OVER` | 已合併（PR #11） |
-| `feature/rpi-map-platform`、`rpi-sync`、`rpi-stages`、`rpi-deploy` | 樹莓派 ③–⑥ | 預計 |
+| `feature/rpi-protocol-v0.4` | 樹莓派改成協定 v0.4 | 已合併（PR #22） |
+| `feature/rpi-map-platform` | 樹莓派 ③ 隨機地圖（mapgen）、`MAP`／`POS`、平台移動 | PR #23 |
+| `feature/rpi-sync`、`rpi-stages`、`rpi-deploy` | 樹莓派 ④–⑥ | 預計 |
 | `feature/rpi-kws` | MAX78000 語音控制平台（選做） | 預計 |
 | `feature/unity-setup` | Unity 專案建立、接收 `STATE` 同步倒數 | PR #20 |
 | `feature/vr-…` | VR 端各功能 | TODO（VR 負責人補上） |
