@@ -10,6 +10,8 @@
 #include "sound.h"
 #include "TM1637Display.h"
 #include "LiquidCrystal_I2C.h"
+#include "LedControl.h"
+#include "matrix_frame.h"
 
 MockSerial Serial;
 namespace mock {
@@ -26,6 +28,10 @@ uint32_t lcd_writes = 0;
 uint8_t tm_segs[4];
 bool cost_on = false;
 uint32_t busy_us = 0;
+uint8_t mx_rows[8];
+uint32_t mx_writes = 0;
+bool mx_awake = false;
+int mx_intensity = -1;
 }
 
 static int failures = 0, checks = 0;
@@ -325,7 +331,7 @@ static void test_panel_text() {
   CHECK(std::string(line) == "LEVER UNLOCKED  ");
   g.stage = Stage::FINAL;
   formatLcdLine1(line, g, nullptr);
-  CHECK(std::string(line) == "PRESS THE BUTTON");
+  CHECK(std::string(line) == "TURN THE KEY    ");
   g.stage = Stage::OVER;
   g.won = false;
   formatLcdLine1(line, g, nullptr);
@@ -404,7 +410,7 @@ static void test_countdown_and_sound() {
   CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
   sendAt(8400, "STAGE,FINAL");
   runUntil(8490);
-  CHECK(mock::lcd_rows[0] == "PRESS THE BUTTON" && mock::tm_text == "00:09");
+  CHECK(mock::lcd_rows[0] == "TURN THE KEY    " && mock::tm_text == "00:09");
 
   // 爆炸：低音、倒數停住並閃爍
   sendAt(8500, "GAME_OVER,LOSE,WIRE");
@@ -475,12 +481,13 @@ static void test_slow_output_slot() {
   // 之後每輪：TM1637 最多一位；TM1637 有寫的那一輪 LCD 不寫；LCD 一輪最多 LCD_BYTES_PER_SLOT 個字
   bool lcdMoved = false;
   for (int i = 0; i < 40; ++i) {
-    uint32_t t = mock::tm_writes, l = mock::lcd_writes;
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes, m = mock::mx_writes;
     mock::now_ms += 5;
     loop();
     CHECK(mock::tm_writes - t <= 1);
     CHECK(mock::lcd_writes - l <= LCD_BYTES_PER_SLOT);
-    if (mock::tm_writes != t) CHECK(mock::lcd_writes == l);
+    int used = (mock::tm_writes != t) + (mock::lcd_writes != l) + (mock::mx_writes != m);
+    CHECK(used <= 1);                                // TM1637、點矩陣、LCD 一輪只有一個能寫
     if (mock::lcd_writes != l) lcdMoved = true;
   }
   CHECK(lcdMoved && mock::tm_text == "04:59" && mock::lcd_rows[0] == "FIND THE CLUES  ");
@@ -547,6 +554,278 @@ static void test_loop_budget_on_wire() {
   mock::cost_on = false;
 }
 
+
+// ================= ③ 方向鈕＋點矩陣 =================
+static uint8_t bitOf(uint8_t x) { return (uint8_t)(0x80 >> x); }
+
+static void loadMap(GameState &g, const char *cells, uint8_t w, uint8_t h) {
+  g.mapValid = true;
+  g.mapW = w;
+  g.mapH = h;
+  strcpy(g.cells, cells);
+}
+
+static void test_matrix_frame() {
+  // 閃法（PROTOCOL v0.4 4.2）
+  CHECK(!matrixCellLit('.', 0) && !matrixCellLit('.', 600));
+  CHECK(matrixCellLit('T', 0) && matrixCellLit('T', 499) && !matrixCellLit('T', 500) && !matrixCellLit('T', 999));
+  CHECK(matrixCellLit('1', 0) && matrixCellLit('9', 124) && !matrixCellLit('1', 125) && matrixCellLit('2', 250));
+  CHECK(matrixCellLit('E', 0) && !matrixCellLit('E', 150) && !matrixCellLit('E', 299) && matrixCellLit('E', 300) &&
+        matrixCellLit('E', 449) && !matrixCellLit('E', 450) && !matrixCellLit('E', 999) && matrixCellLit('E', 1000));
+
+  GameState g;
+  memset(&g, 0, sizeof g);
+  g.posX = g.posY = -1;
+  uint8_t r[8];
+  const char *cells = MAP88 + 8;   // 去掉 "MAP,8,8,"
+  loadMap(g, cells, 8, 8);
+
+  g.stage = Stage::IDLE;               // IDLE：有地圖也整片不畫
+  g.posX = 0; g.posY = 0;              // IDLE 的 STATE 座標是 0,0，不能畫
+  matrixFrame(g, 0, r);
+  bool allOff = true;
+  for (int i = 0; i < 8; ++i) if (r[i]) allOff = false;
+  CHECK(allOff);
+
+  g.stage = Stage::EXPLORE;
+  g.posX = g.posY = -1;
+  matrixFrame(g, 0, r);                // t=0：尖刺球、線索、出口都亮
+  CHECK(r[0] == bitOf(3));             // ...E....
+  CHECK(r[1] == (bitOf(1) | bitOf(5)));
+  CHECK(r[3] == (bitOf(4) | bitOf(5)));   // ....1T..
+  CHECK(r[7] == 0);
+  matrixFrame(g, 600, r);              // t=600：尖刺球滅、出口滅、線索亮（600 % 250 = 100）
+  CHECK(r[0] == 0 && r[1] == 0 && r[3] == bitOf(4) && r[5] == bitOf(6));
+  matrixFrame(g, 130, r);              // 線索滅、尖刺球亮、出口滅（150 前亮，所以 130 還亮）
+  CHECK(r[3] == bitOf(5) && r[0] == bitOf(3));
+  matrixFrame(g, 200, r);
+  CHECK(r[0] == 0);                    // 出口雙閃的第一個空檔
+  matrixFrame(g, 350, r);
+  CHECK(r[0] == bitOf(3));             // 第二下
+
+  g.posX = 5; g.posY = 1;              // 平台停在尖刺球格：恆亮
+  matrixFrame(g, 600, r);
+  CHECK(r[1] == bitOf(5));
+  g.posX = 3; g.posY = 0;              // 平台停在出口：恆亮
+  matrixFrame(g, 200, r);
+  CHECK(r[0] == bitOf(3));
+
+  g.stage = Stage::OVER;               // OVER：照樣畫（停在最後的樣子）
+  matrixFrame(g, 600, r);
+  CHECK(r[0] == bitOf(3) && r[3] == bitOf(4));
+
+  g.stage = Stage::EXPLORE;            // 還沒收到 MAP：不畫
+  g.mapValid = false;
+  matrixFrame(g, 0, r);
+  CHECK(r[0] == 0 && r[1] == 0);
+
+  loadMap(g, "..T.1..T...E", 4, 3);    // 4×3 的地圖：外面不畫
+  g.posX = 0; g.posY = 2;
+  matrixFrame(g, 0, r);
+  CHECK(r[0] == (bitOf(2)) && r[1] == (bitOf(0) | bitOf(3)) && r[2] == (bitOf(0) | bitOf(3)) && r[3] == 0);
+  g.posX = 5; g.posY = 2;              // 座標在地圖外（不該發生）：不畫平台
+  matrixFrame(g, 600, r);
+  CHECK(r[2] == 0);
+}
+
+static void test_matrix_transform() {
+  uint8_t in[8] = {bitOf(1), 0, 0, 0, 0, 0, 0, 0};   // (x=1, y=0)：最上面一列、左邊數來第 2 格
+  uint8_t out[8];
+  matrixTransform(in, 0, false, out);
+  CHECK(out[0] == bitOf(1));
+  matrixTransform(in, 1, false, out);                 // 順時針 90°：跑到最右邊一行、上面數來第 2 列
+  CHECK(out[1] == bitOf(7) && out[0] == 0);
+  matrixTransform(in, 2, false, out);                 // 180°
+  CHECK(out[7] == bitOf(6));
+  matrixTransform(in, 3, false, out);                 // 270°
+  CHECK(out[6] == bitOf(0));
+  matrixTransform(in, 0, true, out);                  // 鏡像
+  CHECK(out[0] == bitOf(6));
+  uint8_t full[8] = {0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF};   // 外框：怎麼轉都一樣
+  for (uint8_t rot = 0; rot < 4; ++rot) {
+    matrixTransform(full, rot, rot & 1, out);
+    CHECK(memcmp(full, out, 8) == 0);
+  }
+}
+
+// 地圖座標 (x, y) 在點矩陣上亮不亮（照 config.h 的方向轉）
+static bool matrixLit(uint8_t x, uint8_t y) {
+  uint8_t logical[8] = {0, 0, 0, 0, 0, 0, 0, 0}, phys[8];
+  logical[y] = bitOf(x);
+  matrixTransform(logical, MATRIX_ROTATION, MATRIX_FLIP, phys);
+  for (int r = 0; r < 8; ++r) {
+    if (phys[r]) return (mock::mx_rows[r] & phys[r]) != 0;
+  }
+  return false;
+}
+
+static bool matrixShows(uint32_t now) {
+  uint8_t logical[8], expect[8];
+  matrixFrame(G, now, logical);
+  matrixTransform(logical, MATRIX_ROTATION, MATRIX_FLIP, expect);
+  return memcmp(expect, mock::mx_rows, 8) == 0;
+}
+
+static void test_matrix_module() {
+  boot();
+  runUntil(300);
+  CHECK(mock::mx_awake && mock::mx_intensity == MATRIX_INTENSITY);
+  bool off = true;
+  for (int i = 0; i < 8; ++i) if (mock::mx_rows[i]) off = false;
+  CHECK(off);
+  sendAt(1000, "STATE,300,0,0,IDLE,0,0");
+  sendAt(1005, MAP88);
+  sendAt(1010, "POS,3,7");
+  runUntil(1200);
+  off = true;
+  for (int i = 0; i < 8; ++i) if (mock::mx_rows[i]) off = false;
+  CHECK(off);                                          // IDLE：地圖收到了也不畫
+  sendAt(2005, "GAME_START,300");                      // 開局：畫地圖和平台
+  runUntil(2060);
+  CHECK(matrixShows(millis()));
+  CHECK(matrixLit(3, 7));                              // 平台 (3,7) 恆亮
+  runUntil(2560);
+  CHECK(matrixShows(millis()));
+  runUntil(2780);
+  CHECK(matrixShows(millis()));
+  runUntil(3460);
+  uint32_t w = mock::mx_writes;
+  runUntil(3495);                                      // 3450～3500 沒有任何一格換狀態：不重寫
+  CHECK(mock::mx_writes == w);
+  // 點矩陣也是慢的輸出：和 TM1637、LCD 搶同一個機會，一輪只有一個能寫；收到一半的行時不寫
+  sendAt(3500, "STAGE,SYNC");                          // LCD 要整行重寫，同時尖刺球、線索在 3500 換狀態
+  bool mxMoved = false, collided = false;
+  while (millis() < 3860) {
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes, m = mock::mx_writes;
+    if (millis() == 3615) Serial.in += "STAGE,EXPLORE\n";   // 線索 3625 換狀態時 LCD 正在重寫
+    mock::now_ms += 5;
+    loop();
+    int used = (mock::tm_writes != t) + (mock::lcd_writes != l) + (mock::mx_writes != m);
+    CHECK(used <= 1);
+    if (mock::mx_writes != m) mxMoved = true;
+    if (mock::lcd_writes != l && millis() >= 3625 && millis() < 3700) collided = true;
+  }
+  CHECK(mxMoved && collided);
+  CHECK(matrixShows(millis()));
+  Serial.in += "STATE,29";                             // 下一行收到一半，線索 3875 要換狀態
+  uint32_t m0 = mock::mx_writes;
+  while (millis() < 3890) {
+    mock::now_ms += 5;
+    loop();
+  }
+  CHECK(mock::mx_writes == m0);                        // 收到一半：不寫
+  Serial.in += "0,0,0,EXPLORE,3,7\n";
+  mock::now_ms += 5;
+  loop();
+  runUntil(3910);
+  CHECK(mock::mx_writes > m0 && matrixShows(millis()));
+  sendAt(4005, "POS,4,7");                             // 平台移動
+  runUntil(4060);
+  CHECK(matrixShows(millis()) && matrixLit(4, 7) && !matrixLit(3, 7));
+  sendAt(5000, "STAGE,IDLE");                          // RESET：整片關掉
+  runUntil(5050);
+  off = true;
+  for (int i = 0; i < 8; ++i) if (mock::mx_rows[i]) off = false;
+  CHECK(off);
+}
+
+static void press(uint8_t pin, bool down) { mock::pin_value[pin] = down ? LOW : HIGH; }
+
+static size_t count(const std::string &s, const std::string &needle) {
+  size_t n = 0;
+  for (size_t p = s.find(needle); p != std::string::npos; p = s.find(needle, p + 1)) ++n;
+  return n;
+}
+
+static void test_dpad() {
+  boot();
+  runUntil(100);
+  Serial.out.clear();
+  press(PIN_DPAD_UP, true);                            // IDLE：不送
+  runUntil(200);
+  press(PIN_DPAD_UP, false);
+  runUntil(300);
+  CHECK(Serial.out.find("DIR") == std::string::npos);
+
+  sendAt(400, "GAME_START,300");
+  Serial.out.clear();
+  press(PIN_DPAD_UP, true);
+  runUntil(450);
+  CHECK(Serial.out == "DIR,UP\r\n");                   // 防彈跳後送一次
+  runUntil(1500);
+  CHECK(count(Serial.out, "DIR,") == 1);               // 按住不連發
+  press(PIN_DPAD_UP, false);
+  runUntil(1550);
+  press(PIN_DPAD_RIGHT, true);
+  runUntil(1600);
+  press(PIN_DPAD_RIGHT, false);
+  runUntil(1650);
+  CHECK(Serial.out == "DIR,UP\r\nDIR,RIGHT\r\n");
+
+  // 接觸不良的彈跳（都短於 DEBOUNCE_MS）：不送
+  Serial.out.clear();
+  for (int i = 0; i < 4; ++i) {
+    press(PIN_DPAD_LEFT, true);
+    runUntil(millis() + 5);
+    press(PIN_DPAD_LEFT, false);
+    runUntil(millis() + 5);
+  }
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+  press(PIN_DPAD_DOWN, true);
+  press(PIN_DPAD_LEFT, true);                          // 兩顆一起按：各送一次，給樹莓派判斷
+  runUntil(millis() + 50);
+  press(PIN_DPAD_DOWN, false);
+  press(PIN_DPAD_LEFT, false);
+  runUntil(millis() + 50);
+  CHECK(count(Serial.out, "DIR,DOWN") == 1 && count(Serial.out, "DIR,LEFT") == 1);
+
+  sendAt(millis() + 5, "STAGE,SYNC");                  // SYNC：方向鈕沒反應
+  Serial.out.clear();
+  press(PIN_DPAD_RIGHT, true);
+  runUntil(millis() + 100);
+  press(PIN_DPAD_RIGHT, false);
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+}
+
+// RESET（PROTOCOL v0.4 4.8）：STAGE,IDLE ＋ STATE IDLE → 回到開局前的樣子
+static void test_reset_to_idle() {
+  boot();
+  sendAt(100, "CFG,SERIAL,4827");
+  sendAt(105, MAP88);
+  sendAt(110, "POS,3,7");
+  sendAt(115, "GAME_START,300");
+  sendAt(200, "STRIKE,1");
+  runUntil(1000);
+  CHECK(mock::lcd_rows[1] == "SERIAL 4827     " && mock::pin_value[PIN_STRIKE_LED_1] == HIGH);
+  sendAt(1100, "GAME_OVER,LOSE,TIME");
+  CHECK(mock::tone_freq == 220 && soundPlaying() == Sound::LOSE);
+  runUntil(1300);
+  sendAt(1305, "STAGE,IDLE");
+  CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);   // 爆炸音效馬上停
+  sendAt(1310, "STATE,300,0,0,IDLE,0,0");
+  runUntil(1700);
+  CHECK(G.stage == Stage::IDLE && G.strikes == 0);
+  CHECK(mock::lcd_rows[0] == "CROSS DEFUSE    " && mock::lcd_rows[1] == "SERIAL ----     ");
+  CHECK(mock::tm_text == "05:00");
+  CHECK(mock::pin_value[PIN_STRIKE_LED_1] == LOW);
+  bool off = true;
+  for (int i = 0; i < 8; ++i) if (mock::mx_rows[i]) off = false;
+  CHECK(off);
+  Serial.out.clear();
+  press(PIN_DPAD_UP, true);
+  runUntil(1800);
+  press(PIN_DPAD_UP, false);
+  runUntil(1850);
+  CHECK(Serial.out.empty());                           // 所有輸入忽略
+  // 下一局的開局資料送來：序號回來、點矩陣再畫
+  sendAt(2000, "CFG,SERIAL,1234");
+  sendAt(2005, "GAME_START,300");
+  runUntil(2400);
+  CHECK(mock::lcd_rows[1] == "SERIAL 1234     " && matrixShows(millis()));
+}
+
 static void test_strike_leds_lost() {
   boot();
   mock::now_ms = 1000;
@@ -581,6 +860,11 @@ int main() {
   test_idle_state();
   test_slow_output_slot();
   test_loop_budget_on_wire();
+  test_matrix_frame();
+  test_matrix_transform();
+  test_matrix_module();
+  test_dpad();
+  test_reset_to_idle();
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

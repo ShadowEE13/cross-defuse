@@ -24,6 +24,6 @@ void formatLcdLine2(char *out, const char *serial);
 //   SYNC     LEVER TARGET 6
 //   DEFUSE   PULL ONE WIRE
 //   UNLOCK   LEVER UNLOCKED
-//   FINAL    PRESS THE BUTTON
+//   FINAL    TURN THE KEY（協定 v0.4 4.7；結尾改成鑰匙開關）
 //   OVER     DEFUSED／BOOM
 void formatLcdLine1(char *out, const GameState &g, const char *exploreText);

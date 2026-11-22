@@ -7,42 +7,57 @@
 
 #if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
 // ---------------------------- Mega 2560（最終版）----------------------------
+// 每個模組的腳位排在同一排、連續的位置，用單排排線就能一次插好（11/22 改）：
+//   上方單排針 D0–D7：TM1637（2、3）、兩顆伺服馬達（4、5）
+//   上方單排針 D8–D13：RGB（8、9、10）、蜂鳴器（11）、摩斯 LED（12）；D13 後面那支是 GND
+//   上方單排針 D14–D21：LCD 的 I2C（20、21）
+//   尾端雙排針・單數排（23、25…53）：按鈕和開關；最下面接 GND
+//   尾端雙排針・雙數排（22、24…52）：拔線和失誤燈；最下面接 GND
 // D0／D1 是 USB Serial，不要接東西。
 // Mega 的 I2C 在 D20（SDA）／D21（SCL），不是 A4／A5。
 // Servo library 在 Mega 用 Timer5（D44–46 不能 PWM）；tone() 用 Timer2（D9、D10 不能 PWM）。
+// RGB 只用開／關，不需要 PWM，所以放在 D9、D10 沒關係。
+// GND 怎麼走見 hardware/README.md：TM1637、點矩陣、伺服馬達接電源軌；按鈕、拔線、燈接 Mega 的 GND；蜂鳴器 GND 單獨一條。
 #define BOARD_NAME "MEGA2560"
 
+// 上方 D0–D7
 #define PIN_TM1637_CLK   2
 #define PIN_TM1637_DIO   3
-#define PIN_LID_SERVO    4    // 結尾開蓋的伺服馬達訊號線；電源接電源軌
-#define PIN_SERVO        5    // 同步鎖 SG90 訊號線；電源接行動電源 5V，不要接 Mega 的 5V
-#define PIN_RGB_R        6
-#define PIN_RGB_G        7
-#define PIN_RGB_B        8
-#define PIN_BUZZER       11   // 無源蜂鳴器，用 tone()
+#define PIN_LID_SERVO    4    // 結尾開蓋的伺服馬達（MG90S）訊號線；電源接電源軌
+#define PIN_SERVO        5    // 同步鎖 SG90 訊號線；電源接電源軌，不要接 Mega 的 5V
+// 上方 D8–D13
+#define PIN_RGB_R        8
+#define PIN_RGB_G        9
+#define PIN_RGB_B        10
+#define PIN_BUZZER       11   // 無源蜂鳴器，用 tone()；GND 單獨拉一條回 Mega
 #define PIN_MORSE_LED    12
-// LCD：SDA＝D20、SCL＝D21（Wire library 自動使用，不用定義）
-#define PIN_DPAD_UP      22
-#define PIN_DPAD_DOWN    23
-#define PIN_DPAD_LEFT    24
-#define PIN_DPAD_RIGHT   25
-#define PIN_BIG_BUTTON   26
-#define PIN_MORSE_SEND   27
-#define PIN_FINAL_BUTTON 28   // 蓋子裡的拆彈按鈕
-#define PIN_WIRE_1       30   // 紅
-#define PIN_WIRE_2       31   // 黃
-#define PIN_WIRE_3       32   // 綠
-#define PIN_WIRE_4       33   // 藍
-#define PIN_WIRE_5       34   // 白
-#define PIN_STRIKE_LED_1 35   // 失誤燈，各串 220 Ω
-#define PIN_STRIKE_LED_2 36
-#define PIN_STRIKE_LED_3 37
-#define PIN_MATRIX_DIN   51
-#define PIN_MATRIX_CLK   52
-#define PIN_MATRIX_CS    53
+#define PIN_HEARTBEAT    LED_BUILTIN   // D13（板子上的 LED）
+// 上方 D14–D21：LCD SDA＝D20、SCL＝D21（Wire library 自動使用，不用定義）
+// 雙排針・單數排：按鈕和開關（1×5 方向鈕＋送出鈕、大按鈕、鑰匙開關、點矩陣）
+#define PIN_DPAD_UP      23
+#define PIN_DPAD_DOWN    25
+#define PIN_DPAD_LEFT    27
+#define PIN_DPAD_RIGHT   29
+#define PIN_MORSE_SEND   31
+#define PIN_BIG_BUTTON   33
+#define PIN_FINAL_BUTTON 35   // 蓋子裡的鑰匙開關（⑧ 改名 PIN_FINAL_KEY）
+//                       37–47 空著
+#define PIN_MATRIX_DIN   49   // 49、51、53 的順序和點矩陣模組的 DIN、CS、CLK 一樣
+#define PIN_MATRIX_CS    51
+#define PIN_MATRIX_CLK   53
+// 雙排針・雙數排：拔線、失誤燈
+#define PIN_WIRE_1       22   // 紅
+#define PIN_WIRE_2       24   // 黃
+#define PIN_WIRE_3       26   // 綠
+#define PIN_WIRE_4       28   // 藍
+#define PIN_WIRE_5       30   // 白
+#define PIN_STRIKE_LED_1 32   // 失誤燈，各串 220 Ω
+#define PIN_STRIKE_LED_2 34
+#define PIN_STRIKE_LED_3 36
+//                       38–52 空著
+// 類比
 #define PIN_MORSE_POT    A0
 #define PIN_SYNC_POT     A1
-#define PIN_HEARTBEAT    LED_BUILTIN   // D13
 
 #else
 // ------------------------------ Uno（開發測試用）------------------------------
