@@ -5,6 +5,8 @@
     fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail BUTTON → FAIL,1,BUTTON
     solved <名稱>   SOLVED,<自動編號>,<名稱>
     其他任何文字    原封不動送出（可以手打 seq 測重送：FAIL,1,BUTTON 打兩次）
+
+MapView：收到 MAP、POS 時在終端機畫出地圖（@＝平台）。
 """
 
 from __future__ import annotations
@@ -59,3 +61,37 @@ class StateFilter:
             return False
         self._last = line
         return True
+
+
+class MapView:
+    """收到 MAP 之後，每次收到 POS 就畫出地圖（@＝平台），方便不看點矩陣也能測。
+
+    格子：. 空格、T 尖刺球、1–9 線索、E 出口（PROTOCOL 4.2）。收到 STAGE,IDLE 時清掉。
+    """
+
+    def __init__(self) -> None:
+        self.width = self.height = 0
+        self.cells = ""
+
+    def feed(self, line: str) -> str | None:
+        """傳入收到的一行；要畫圖時回傳畫好的字串，不用畫時回傳 None。"""
+        parts = line.strip().split(",")
+        try:
+            if parts[0] == "MAP" and len(parts) == 4:
+                w, h = int(parts[1]), int(parts[2])
+                if len(parts[3]) == w * h:
+                    self.width, self.height, self.cells = w, h, parts[3]
+            elif parts[0] == "POS" and len(parts) == 3 and self.cells:
+                return self.render((int(parts[1]), int(parts[2])))
+            elif parts[:2] == ["STAGE", "IDLE"]:
+                self.cells = ""
+        except ValueError:
+            pass
+        return None
+
+    def render(self, pos: tuple[int, int]) -> str:
+        rows = []
+        for y in range(self.height):
+            row = self.cells[y * self.width:(y + 1) * self.width]
+            rows.append("       " + " ".join("@" if (x, y) == pos else c for x, c in enumerate(row)))
+        return "\n".join(rows)

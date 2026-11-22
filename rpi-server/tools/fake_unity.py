@@ -4,6 +4,7 @@
     python tools/fake_unity.py --host 192.168.x.x # 伺服器在樹莓派上
 
 - 一啟動就送 HELLO，收到的每一行都會印出來（STATE 只在內容改變時印，加 --show-state 全印）
+- 收到 MAP 之後，每次收到 POS 就畫出地圖（@＝平台、T＝尖刺球、1／2＝線索、E＝出口）
 - 鍵盤輸入：
     h               再送一次 HELLO
     start／reset    START,<自動編號>（開局）／RESET,<自動編號>（回 IDLE），跟 Unity 一樣（PROTOCOL 4.8）
@@ -30,7 +31,7 @@ import sys
 import threading
 import time
 
-from keys import Keys, StateFilter  # 同一個資料夾的 tools/keys.py
+from keys import Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
 
 
 def main() -> None:
@@ -52,6 +53,7 @@ def main() -> None:
     # seq 跟 Unity 一樣從現在的 Unix 毫秒開始；遙控器模式的 start／reset 改送 DEBUG,…
     keys = Keys({"h": "HELLO"}, seq_start=int(time.time() * 1000), unity_start=not args.remote)
     states = StateFilter(args.show_state)
+    view = MapView()
 
     def send(line: str) -> None:
         # 用 UTF-8 送（Unity 的 Encoding.UTF8 也是這樣）：打中文可以測伺服器會不會回 ERR
@@ -69,6 +71,9 @@ def main() -> None:
             for line in data.decode("ascii", errors="replace").splitlines():
                 if states.should_print(line):
                     print(f"  <- {line}")
+                picture = view.feed(line)  # 收到 POS 時畫出地圖（@＝平台）
+                if picture:
+                    print(picture)
 
     if args.remote:
         print(f"[fake_unity] 遙控器模式：只送不收，伺服器 {args.host}:{args.server_port}")
