@@ -69,7 +69,7 @@ void formatLcdLine1(char *out, const GameState &g, const char *exploreText) {
       padCopy(out, "LEVER UNLOCKED");
       break;
     case Stage::FINAL:
-      padCopy(out, "PRESS THE BUTTON");
+      padCopy(out, "TURN THE KEY");
       break;
     case Stage::OVER:
       padCopy(out, g.won ? "DEFUSED" : "BOOM");

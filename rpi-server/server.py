@@ -4,7 +4,9 @@
     python server.py                                   # 讀 config.yaml
     python server.py --arduino socket://127.0.0.1:7000 # 接 tools/fake_arduino.py
     python server.py --log-level DEBUG                 # 連 STATE、POT、LEVER 都印出來
-    python server.py --debug                           # 接受 DEBUG,START／DEBUG,RESET（測試開局用）
+    python server.py --debug                           # 另外接受 DEBUG,START／DEBUG,RESET（測試用）
+
+正式開局、重開由 Unity 送 START,<seq>／RESET,<seq>（PROTOCOL 4.8），不用加 --debug。
 
 指令格式見 protocol/PROTOCOL.md；架構說明見 rpi-server/README.md。
 """
@@ -210,7 +212,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--arduino", help="覆蓋 serial.arduino.port，例如 COM5 或 socket://127.0.0.1:7000")
     ap.add_argument("--log-level", default=None, help="終端機顯示的等級：DEBUG／INFO／WARNING")
     ap.add_argument("--debug", action="store_true",
-                    help="接受除錯指令 DEBUG,START（開局）、DEBUG,RESET（回 IDLE）；不在協定裡，正式 demo 不要加")
+                    help="另外接受除錯指令 DEBUG,START（開局）、DEBUG,RESET（回 IDLE），給假 Arduino、"
+                         "fake_unity --remote 用；不在協定裡，正式 demo 不要加（Unity 送 START／RESET 不需要）")
     args = ap.parse_args(argv)
 
     cfg, cfg_path = load_config(args.config)
@@ -221,7 +224,7 @@ def main(argv: list[str] | None = None) -> None:
              __version__, cfg_path.name, log_file)
 
     if args.debug:
-        log.warning("除錯模式：收到 DEBUG,START 開局、DEBUG,RESET 回 IDLE（任何一端送都可以）")
+        log.warning("除錯模式：另外接受 DEBUG,START 開局、DEBUG,RESET 回 IDLE（任何一端送都可以）")
     Server(cfg, args.arduino, debug=args.debug).run()
 
 

@@ -23,6 +23,11 @@ serial:
 
 features:
   morse: true              # 12/3 判斷點落後、砍掉摩斯碼時改 false（MODULES 會從 15 變 13）
+  finale: false            # 結尾（拔對線 → UNLOCK → FINAL → 轉鑰匙）。false：拔對線直接 GAME_OVER,WIN,DEFUSED
+                           # 開發期間先關，結尾（⑤、Arduino ⑧）做好再改 true；PROTOCOL 第 3 節
+
+trap:
+  cooldown_ms: 2000        # FAIL,TRAP 算一次失誤後，這段時間內再收到不算（保險；Unity 自己有約 2 秒無敵）
 
 game:
   time_limit_sec: 300      # 倒數時間（秒）；開局前 STATE 也送這個值

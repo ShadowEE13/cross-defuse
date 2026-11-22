@@ -233,7 +233,7 @@
   "connections": [
     [
       "btn_up:1.l",
-      "mega:22",
+      "mega:23",
       "blue",
       []
     ],
@@ -245,7 +245,7 @@
     ],
     [
       "btn_down:1.l",
-      "mega:23",
+      "mega:25",
       "blue",
       []
     ],
@@ -257,7 +257,7 @@
     ],
     [
       "btn_left:1.l",
-      "mega:24",
+      "mega:27",
       "blue",
       []
     ],
@@ -269,7 +269,7 @@
     ],
     [
       "btn_right:1.l",
-      "mega:25",
+      "mega:29",
       "blue",
       []
     ],
@@ -281,7 +281,7 @@
     ],
     [
       "btn_big:1.l",
-      "mega:26",
+      "mega:33",
       "red",
       []
     ],
@@ -293,19 +293,19 @@
     ],
     [
       "rgb1:R",
-      "mega:6",
+      "mega:8",
       "red",
       []
     ],
     [
       "rgb1:G",
-      "mega:7",
+      "mega:9",
       "green",
       []
     ],
     [
       "rgb1:B",
-      "mega:8",
+      "mega:10",
       "blue",
       []
     ],
@@ -347,7 +347,7 @@
     ],
     [
       "btn_send:1.l",
-      "mega:27",
+      "mega:31",
       "yellow",
       []
     ],
@@ -407,7 +407,7 @@
     ],
     [
       "wire1:2",
-      "mega:30",
+      "mega:22",
       "red",
       []
     ],
@@ -419,7 +419,7 @@
     ],
     [
       "wire2:2",
-      "mega:31",
+      "mega:24",
       "yellow",
       []
     ],
@@ -431,7 +431,7 @@
     ],
     [
       "wire3:2",
-      "mega:32",
+      "mega:26",
       "green",
       []
     ],
@@ -443,7 +443,7 @@
     ],
     [
       "wire4:2",
-      "mega:33",
+      "mega:28",
       "blue",
       []
     ],
@@ -455,7 +455,7 @@
     ],
     [
       "wire5:2",
-      "mega:34",
+      "mega:30",
       "gray",
       []
     ],
@@ -467,19 +467,19 @@
     ],
     [
       "matrix1:DIN",
-      "mega:51",
+      "mega:49",
       "green",
       []
     ],
     [
       "matrix1:CLK",
-      "mega:52",
+      "mega:53",
       "cyan",
       []
     ],
     [
       "matrix1:CS",
-      "mega:53",
+      "mega:51",
       "gold",
       []
     ],
@@ -545,7 +545,7 @@
     ],
     [
       "led_strike1:A",
-      "mega:35",
+      "mega:32",
       "red",
       []
     ],
@@ -557,7 +557,7 @@
     ],
     [
       "led_strike2:A",
-      "mega:36",
+      "mega:34",
       "red",
       []
     ],
@@ -569,7 +569,7 @@
     ],
     [
       "led_strike3:A",
-      "mega:37",
+      "mega:36",
       "red",
       []
     ],
@@ -599,7 +599,7 @@
     ],
     [
       "btn_final:1.l",
-      "mega:28",
+      "mega:35",
       "red",
       []
     ],

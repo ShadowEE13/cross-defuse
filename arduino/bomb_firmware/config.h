@@ -21,10 +21,10 @@
 #define ENABLE_STRIKE_LEDS 1   // ② 3 顆失誤燈
 #endif
 #ifndef ENABLE_DPAD
-#define ENABLE_DPAD 0   // ③ 4 顆方向鈕 → DIR
+#define ENABLE_DPAD 1   // ③ 4 顆方向鈕 → DIR
 #endif
 #ifndef ENABLE_MATRIX
-#define ENABLE_MATRIX 0   // ③ 8×8 點矩陣（MAX7219）
+#define ENABLE_MATRIX 1   // ③ 8×8 點矩陣（MAX7219；需要 LedControl library）
 #endif
 #ifndef ENABLE_SYNC
 #define ENABLE_SYNC 0   // ④ 同步鎖：旋鈕 → POT、LEVER → SG90
@@ -65,6 +65,12 @@
 // ---------- 零件 ----------
 #define RGB_COMMON_ANODE   0    // RGB LED 共陽極填 1（共陽極是 LOW 才亮）
 #define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
+#ifndef MATRIX_ROTATION
+#define MATRIX_ROTATION    1    // 點矩陣裝上去的方向：0／1／2／3＝不轉／順時針 90°／180°／270°（arduino/README「點矩陣方向」）
+#endif
+#ifndef MATRIX_FLIP
+#define MATRIX_FLIP        0    // 轉完還是左右相反就改 1
+#endif
 #define TM1637_BRIGHTNESS  4    // TM1637 亮度 0–7
 #ifndef TM1637_BIT_DELAY_US
 #define TM1637_BIT_DELAY_US 20  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。

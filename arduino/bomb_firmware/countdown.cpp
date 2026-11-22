@@ -67,6 +67,8 @@ void countdownUpdate(uint32_t now) {
     soundPlay(Sound::STRIKE, now);
   } else if ((G.events & EV_STAGE) && (G.stage == Stage::UNLOCK || G.stage == Stage::FINAL)) {
     soundPlay(Sound::CHIME, now);   // 拉桿解鎖、開蓋
+  } else if ((G.events & EV_STAGE) && G.stage == Stage::IDLE) {
+    soundStop();   // RESET 回到開局前：爆炸音效之類的不要繼續響（PROTOCOL v0.4 4.8）
   }
 
   if (G.events & (EV_STATE | EV_GAME_START)) timeKnown_ = true;

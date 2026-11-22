@@ -10,6 +10,7 @@
 - 鍵盤輸入：
     w / a / s / d   送 DIR,UP / LEFT / DOWN / RIGHT
     start／reset    DEBUG,START（開局）／DEBUG,RESET（回 IDLE）；伺服器要加 --debug
+                    （正式的 START／RESET 只有 Unity 能送，PROTOCOL 4.8）
     fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail BUTTON（失誤 +1）
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
     其他任何文字    原封不動送出，例如 POT,50、FAIL,1,BUTTON（手打 seq 可以測重送）
@@ -23,7 +24,7 @@ import socket
 import sys
 import threading
 
-from keys import HELP, Keys, StateFilter  # 同一個資料夾的 tools/keys.py
+from keys import Keys, StateFilter  # 同一個資料夾的 tools/keys.py
 
 SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 
@@ -93,7 +94,7 @@ def main() -> None:
     fake = FakeArduino(args.port, args.show_state)
     threading.Thread(target=fake.accept_loop, daemon=True).start()
     keys = Keys(SHORTCUTS)
-    print("[fake_arduino] w/a/s/d＝方向鈕；" + HELP)
+    print("[fake_arduino] w/a/s/d＝方向鈕；" + keys.help)
     for text in sys.stdin:
         text = text.strip()
         if text == "q":
