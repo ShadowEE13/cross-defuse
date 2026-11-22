@@ -10,8 +10,9 @@
 開發順序（見 claude/Cross-Defuse-樹莓派-開發規劃.md）：
   ① 握手
   ② 倒數、STATE、STRIKE、seq 去重與 ACK、GAME_OVER、HELLO 後補送
-  v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除（這一版）
-  ③ 地圖、平台   ④ 同步鎖   ⑤ 出題、進 SYNC 的條件、結尾（features.finale）、勝負
+  v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除
+  ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台（這一版）
+  ④ 同步鎖   ⑤ 出題、進 SYNC 的條件、結尾（features.finale）、勝負
 
 協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
 """
@@ -20,9 +21,11 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 from collections import deque
 from dataclasses import dataclass
 
+from . import mapgen
 from .protocol import Message, ProtocolError, format_msg
 
 log = logging.getLogger("game")
@@ -54,6 +57,9 @@ EVENT_FROM = {
     ("SOLVED", "FINAL"): ARDUINO,  # 拆彈鑰匙 OFF → ON（結尾）
 }
 
+# PROTOCOL 4.5：平台的方向輸入來源（features.platform_input）
+PLATFORM_INPUTS = ("buttons", "voice")
+
 # PROTOCOL 4.3：UDP 上的 GAME_OVER 連送 3 次
 GAME_OVER_REPEAT_PC = 3
 
@@ -73,10 +79,18 @@ class GameConfig:
     morse: bool = True                     # features.morse：12/3 砍摩斯碼時設 false
     finale: bool = False                   # features.finale：結尾（UNLOCK、FINAL）；⑤ 才用到
     trap_cooldown_ms: int = 2000           # trap.cooldown_ms：FAIL,TRAP 算失誤後多久內不再算（4.5）
+    move_time_ms: int = 1000               # game.move_time_ms：平台移一格要多久，這段時間內忽略新的方向（4.5）
+    platform_input: str = "buttons"        # features.platform_input：buttons（DIR）或 voice（KW，選做）
+    seed: int | None = None                # --seed：固定地圖的亂數種子（同一個種子、同樣的開局順序＝同樣的地圖）
     debug: bool = False                    # --debug：接受 DEBUG,START／DEBUG,RESET（不在協定裡）
 
+    def __post_init__(self) -> None:
+        if self.platform_input not in PLATFORM_INPUTS:
+            raise ValueError(f"features.platform_input 只能是 {'／'.join(PLATFORM_INPUTS)}："
+                             f"{self.platform_input!r}")
+
     @classmethod
-    def from_config(cls, cfg: dict, debug: bool = False) -> GameConfig:
+    def from_config(cls, cfg: dict, debug: bool = False, seed: int | None = None) -> GameConfig:
         g = cfg.get("game") or {}
         f = cfg.get("features") or {}
         t = cfg.get("trap") or {}
@@ -88,6 +102,9 @@ class GameConfig:
             morse=bool(f.get("morse", True)),
             finale=bool(f.get("finale", False)),
             trap_cooldown_ms=int(t.get("cooldown_ms", 2000)),
+            move_time_ms=int(g.get("move_time_ms", 1000)),
+            platform_input=str(f.get("platform_input", "buttons")),
+            seed=seed,
             debug=debug,
         )
 
@@ -147,6 +164,8 @@ class Game:
         self.latest_pot: int | None = None
         self._next_state = {PC: 0.0, ARDUINO: 0.0}
         self._last_tick: float | None = None
+        # 地圖用的亂數。--seed 時每次開局依序抽，同一個種子、同樣的開局順序就是同樣的地圖
+        self.rng = random.Random(self.cfg.seed)
         self._reset_round()
 
     # --- 這一局的狀態 ---
@@ -156,11 +175,14 @@ class Game:
         self.remaining_ms = self.cfg.time_limit_sec * 1000.0
         self.strikes = 0
         self.solved_mask = 0
-        self.pos = (0, 0)  # IDLE 固定送 0,0（PROTOCOL 4.3）；③ 起由 mapgen 決定起點
+        self.pos = (0, 0)  # IDLE 固定送 0,0（PROTOCOL 4.3）；開局後是 mapgen 的起點
+        self.gmap: mapgen.GameMap | None = None  # 這一局的地圖（開局時產生）
+        self.move_until = 0.0  # 平台移動到這個時間才抵達；之前收到的方向一律忽略（4.5）
         self.result: tuple[str, str] | None = None  # (WIN／LOSE, 原因)
         # 上一次算失誤的 FAIL,TRAP 是什麼時候（PROTOCOL 4.5 的冷卻）；新的一局、RESET 歸零
         self.last_trap_strike: float | None = None
-        # 開局資料：開局時送出，遊戲中收到 HELLO 時照原樣補送（PROTOCOL 4.1、4.2）
+        # 開局資料（POS 以外）：開局時送出，遊戲中收到 HELLO 時照原樣補送（PROTOCOL 4.1、4.2）。
+        # POS 不放這裡：補送時要送平台「現在」的位置，見 _setup_out()
         self.setup_lines: list[str] = []
 
     def _clear_sync_cache(self) -> None:
@@ -219,8 +241,14 @@ class Game:
             return out + self._on_start_reset(source, msg, now)
         if cmd == "DEBUG":
             return out + self._on_debug(source, msg, now)
+        if cmd == "DIR":
+            return out + self._on_dir(source, msg, now)
+        if cmd == "KW":
+            # 選做（feature/rpi-kws）：platform_input 是 voice 時，信心值過門檻的 KW 當成方向輸入
+            log.debug("（選做，還沒實作）%s：%s", source, msg)
+            return out
 
-        # DIR、POT、LEVER、KW……③④ 才做；PROTOCOL 3.1「不在目前階段的輸入一律忽略」
+        # POT、LEVER……④ 才做；PROTOCOL 3.1「不在目前階段的輸入一律忽略」
         log.debug("（還沒實作／這個階段忽略）%s：%s", source, msg)
         return out
 
@@ -274,7 +302,7 @@ class Game:
     def _resync(self, dest: str) -> list[Outbound]:
         """補送整局資料：開局資料、STAGE、STATE；OVER 時最後再送 GAME_OVER。"""
         log.info("補送整局資料給 %s（階段 %s）", dest, self.stage)
-        out = [Outbound(dest, line) for line in self.setup_lines]
+        out = self._setup_out(dest)
         out.append(Outbound(dest, format_msg("STAGE", self.stage)))
         out.append(Outbound(dest, self.state_line()))
         if self.stage == OVER and self.result is not None:
@@ -366,6 +394,56 @@ class Game:
             out += self._game_over("LOSE", "STRIKES", now)
         return out
 
+    # --- 平台移動（PROTOCOL 4.5） ---
+
+    def _on_dir(self, source: str, msg: Message, now: float) -> list[Outbound]:
+        """DIR,<UP|DOWN|LEFT|RIGHT>（Arduino 的方向鈕）。"""
+        if len(msg.args) != 1 or msg.args[0] not in mapgen.DIRS:
+            raise ProtocolError("DIR 要 1 個參數：UP／DOWN／LEFT／RIGHT")
+        direction = msg.args[0]
+        if source != ARDUINO:
+            log.warning("DIR 只收 Arduino 送的，%s 送的 %s 忽略", source, msg)
+            return []
+        if self.cfg.platform_input != "buttons":
+            log.debug("platform_input 是 %s，方向鈕的 %s 忽略", self.cfg.platform_input, msg)
+            return []
+        return self._move(direction, now)
+
+    def _move(self, direction: str, now: float) -> list[Outbound]:
+        """方向鈕和語音（選做）共用：只在 EXPLORE；平台還在移動就忽略；撞牆不動、不送任何訊息；
+        移動了就送 POS 給 PC 和 Arduino。尖刺球格跟一般格子一樣（v0.4）。"""
+        if self.stage != EXPLORE or self.gmap is None:
+            log.debug("%s 不在 EXPLORE（現在 %s），忽略", direction, self.stage)
+            return []
+        if now < self.move_until:
+            log.debug("平台還在移動（剩 %.2f 秒），%s 忽略", self.move_until - now, direction)
+            return []
+        r = mapgen.move(self.gmap, self.pos, direction)
+        if not r.moved:
+            log.info("平台在 %s 往 %s 撞牆，不動", self.pos, direction)
+            return []
+        self.pos = r.pos
+        self.move_until = now + self.cfg.move_time_ms / 1000.0
+        log.info("平台往 %s 移到 %s（%s）", direction, self.pos, self.gmap.cell(self.pos))
+        # TODO(⑤)：平台抵達 E（move_until 之後）、啟用的模組都解除 → STAGE,SYNC（PROTOCOL 3.1）
+        pos_line = self._pos_line()
+        return [Outbound(PC, pos_line), Outbound(ARDUINO, pos_line)]
+
+    @property
+    def platform_moving(self) -> bool:
+        """平台還在移動中（⑤ 判斷進 SYNC 用；以最後一次 tick／事件的時間為準）。"""
+        return self._last_tick is not None and self._last_tick < self.move_until
+
+    def _pos_line(self) -> str:
+        return format_msg("POS", *self.pos)
+
+    def _setup_out(self, dest: str) -> list[Outbound]:
+        """開局資料：MODULES →（⑤：CFG,SERIAL → 各模組 CFG）→ MAP → POS（平台現在的位置）。"""
+        lines = list(self.setup_lines)
+        if self.gmap is not None:
+            lines.append(self._pos_line())
+        return [Outbound(dest, line) for line in lines]
+
     # --- 開局與重開（PROTOCOL 4.8） ---
 
     def _on_start_reset(self, source: str, msg: Message, now: float) -> list[Outbound]:
@@ -409,13 +487,18 @@ class Game:
         # v0.4：開新局不清 seq 紀錄（上一局晚到或重送的事件才認得出來）
         self.stage = EXPLORE
         self._last_tick = now
-        # 開局資料（PROTOCOL 4.2）。目前只有 MODULES；
-        # TODO(③⑤)：CFG,SERIAL → 各模組 CFG → MAP → POS 依序加在 MODULES 後面
-        self.setup_lines = [format_msg("MODULES", self.cfg.enabled_mask)]
-        log.info("開局：%d 秒、enabled_mask=%d", self.cfg.time_limit_sec, self.cfg.enabled_mask)
+        # 隨機地圖（PROTOCOL 4.2）：線索 1 按鈕、2 摩斯碼；砍掉摩斯碼時只放 1 個線索
+        self.gmap = mapgen.generate(self.rng, n_clues=2 if self.cfg.morse else 1)
+        self.pos = self.gmap.start
+        self.move_until = now
+        # 開局資料（PROTOCOL 4.2）：MODULES →（TODO ⑤：CFG,SERIAL → 各模組 CFG）→ MAP → POS
+        self.setup_lines = [format_msg("MODULES", self.cfg.enabled_mask),
+                            format_msg("MAP", self.gmap.width, self.gmap.height, self.gmap.cells)]
+        log.info("開局：%d 秒、enabled_mask=%d、起點 %s、出口 %s\n%s", self.cfg.time_limit_sec,
+                 self.cfg.enabled_mask, self.gmap.start, self.gmap.exit, self.gmap.render())
         out: list[Outbound] = []
         for dest in (PC, ARDUINO):
-            out += [Outbound(dest, line) for line in self.setup_lines]
+            out += self._setup_out(dest)
             out.append(Outbound(dest, format_msg("GAME_START", self.cfg.time_limit_sec)))
             self._next_state[dest] = now  # 下一次 tick 就送 STATE
         return out

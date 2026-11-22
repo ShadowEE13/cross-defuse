@@ -27,6 +27,17 @@ def connected(cfg=None, now=0.0):
     return g
 
 
+def setup(g):
+    """開局資料：MODULES、MAP、POS（PROTOCOL 4.2；⑤ 之前還沒有 CFG）。"""
+    m = g.gmap
+    return [f"MODULES,{g.cfg.enabled_mask}", m.to_map_line(), f"POS,{m.start[0]},{m.start[1]}"]
+
+
+def xy(g):
+    """STATE 結尾的平台座標。"""
+    return f"{g.pos[0]},{g.pos[1]}"
+
+
 # Unity 的 seq 從啟動時的 Unix 毫秒開始（PROTOCOL 4.4）；測試裡用小一點的數字比較好讀
 START_SEQ = 1000
 
@@ -87,11 +98,11 @@ def test_err_is_not_answered():
 def test_start_sends_ack_modules_and_game_start_to_both():
     g = connected()
     out = g.handle(PC, msg("START,1000"), 1.0)
-    assert lines(out, PC) == ["ACK,1000", "MODULES,15", "GAME_START,300"]
-    assert lines(out, ARDUINO) == ["MODULES,15", "GAME_START,300"]
+    assert lines(out, PC) == ["ACK,1000", *setup(g), "GAME_START,300"]
+    assert lines(out, ARDUINO) == [*setup(g), "GAME_START,300"]
     assert g.stage == EXPLORE and g.start_seq == 1000
-    # 開局後下一次 tick 立刻送 STATE
-    assert lines(g.tick(1.0), PC) == ["STATE,300,0,0,EXPLORE,0,0"]
+    # 開局後下一次 tick 立刻送 STATE（座標是起點）
+    assert lines(g.tick(1.0), PC) == [f"STATE,300,0,0,EXPLORE,{xy(g)}"]
 
 
 def test_start_works_without_debug_flag_and_with_unix_ms_seq():
@@ -141,7 +152,7 @@ def test_reset_from_over_then_start_again():
     assert g.stage == OVER
     assert lines(g.handle(PC, msg("RESET,1001"), 2.0), PC)[:2] == ["ACK,1001", "STAGE,IDLE"]
     out = g.handle(PC, msg("START,1002"), 3.0)
-    assert lines(out, PC) == ["ACK,1002", "MODULES,15", "GAME_START,300"]
+    assert lines(out, PC) == ["ACK,1002", *setup(g), "GAME_START,300"]
     assert g.strikes == 0 and g.start_seq == 1002
 
 
@@ -175,8 +186,8 @@ def test_debug_start_needs_debug_flag():
 def test_debug_start_sends_modules_and_game_start_without_touching_start_seq():
     g = connected()
     out = g.handle(PC, msg("DEBUG,START"), 1.0)
-    assert lines(out, PC) == ["MODULES,15", "GAME_START,300"]
-    assert lines(out, ARDUINO) == ["MODULES,15", "GAME_START,300"]
+    assert lines(out, PC) == [*setup(g), "GAME_START,300"]
+    assert lines(out, ARDUINO) == [*setup(g), "GAME_START,300"]
     assert g.stage == EXPLORE and g.start_seq is None
 
 
@@ -220,7 +231,7 @@ def test_countdown_and_time_out():
     assert over == [(PC, "GAME_OVER,LOSE,TIME")] * 3 + [(ARDUINO, "GAME_OVER,LOSE,TIME")]
     assert g.stage == OVER
     # OVER 時 STATE 照常廣播，秒數停住
-    assert lines(g.tick(10.0), PC) == ["STATE,0,0,0,OVER,0,0"]
+    assert lines(g.tick(10.0), PC) == [f"STATE,0,0,0,OVER,{xy(g)}"]
 
 
 def test_remaining_seconds_round_up():
@@ -245,7 +256,7 @@ def test_fail_gives_ack_and_strike():
     out = g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)
     assert lines(out) == [(ARDUINO, "ACK,1"), (ARDUINO, "STRIKE,1")]
     assert g.strikes == 1
-    assert lines(g.tick(1.0), PC) == ["STATE,299,1,0,EXPLORE,0,0"]
+    assert lines(g.tick(1.0), PC) == [f"STATE,299,1,0,EXPLORE,{xy(g)}"]
 
 
 def test_duplicate_seq_only_acks():
@@ -477,8 +488,8 @@ def test_hello_in_game_resends_setup_stage_state():
     g = started()
     g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)
     out = g.handle(PC, msg("HELLO"), 2.0)
-    assert lines(out) == [(PC, "ACK,HELLO"), (PC, "MODULES,15"), (PC, "STAGE,EXPLORE"),
-                          (PC, "STATE,298,1,0,EXPLORE,0,0")]
+    assert lines(out, PC) == ["ACK,HELLO", *setup(g), "STAGE,EXPLORE",
+                              f"STATE,298,1,0,EXPLORE,{xy(g)}"]
 
 
 def test_hello_in_over_ends_with_game_over():
@@ -486,7 +497,7 @@ def test_hello_in_over_ends_with_game_over():
     for i in (1, 2, 3):
         g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON" if i == 1 else f"FAIL,{i},MORSE"), 1.0)
     out = lines(g.handle(PC, msg("HELLO"), 5.0), PC)
-    assert out[:3] == ["ACK,HELLO", "MODULES,15", "STAGE,OVER"]
+    assert out[:5] == ["ACK,HELLO", *setup(g), "STAGE,OVER"]
     assert out[-3:] == ["GAME_OVER,LOSE,STRIKES"] * 3
     out = lines(g.handle(ARDUINO, msg("HELLO"), 5.0), ARDUINO)
     assert out[-1] == "GAME_OVER,LOSE,STRIKES" and out.count("GAME_OVER,LOSE,STRIKES") == 1
@@ -496,7 +507,7 @@ def test_arduino_reconnect_in_game_resends():
     g = started()
     g.on_link(ARDUINO, False, 1.0)
     out = lines(g.on_link(ARDUINO, True, 2.0), ARDUINO)
-    assert out == ["MODULES,15", "STAGE,EXPLORE", "STATE,298,0,0,EXPLORE,0,0"]
+    assert out == [*setup(g), "STAGE,EXPLORE", f"STATE,298,0,0,EXPLORE,{xy(g)}"]
 
 
 # --- SeqTracker ---------------------------------------------------------------------
@@ -507,3 +518,130 @@ def test_seq_tracker_forgets_old_entries():
     assert all(t.check_and_add("a", s) for s in (1, 2, 3, 4))
     assert t.check_and_add("a", 1)       # 1 已經被擠掉（Arduino seq 繞回時用得到）
     assert not t.check_and_add("a", 4)
+
+
+# --- ③ 地圖與平台（PROTOCOL 4.2、4.5）--------------------------------------------------
+
+from crossdefuse import mapgen  # noqa: E402
+
+FIELD = (
+    "...E...."
+    "........"
+    "........"
+    "........"
+    ".1......"
+    "........"
+    "...T...."
+    "........"
+)
+
+
+def with_map(g, start=(3, 7)):
+    """把這局的地圖換成上面這張固定的圖（平台移動的測試用）。"""
+    g.gmap = mapgen.GameMap.from_field(8, 8, FIELD, start)
+    g.pos = start
+    g.setup_lines[1] = g.gmap.to_map_line() + "\n"  # 補送時的 MAP 也換成這張
+    return g
+
+
+def test_start_generates_a_valid_map_and_sends_it():
+    g = started()
+    m = g.gmap
+    assert mapgen.check(m) == []                     # 起點是空格、只有一個 E、有安全路線、要繞路
+    assert g.pos == m.start and m.start[1] == 7 and m.exit[1] == 0
+    assert sorted(m.clues) == [1, 2]
+    assert len(m.to_map_line()) == 72
+
+
+def test_morse_off_map_has_only_button_clue():
+    g = started(GameConfig(morse=False))
+    assert sorted(g.gmap.clues) == [1]
+    assert "MODULES,13" in setup(g)
+
+
+def test_seed_gives_same_maps_in_same_order():
+    def maps(seed):
+        g = started(GameConfig(seed=seed))
+        first = g.gmap
+        g.handle(PC, msg("RESET,1001"), 1.0)
+        g.handle(PC, msg("START,1002"), 2.0)
+        return first, g.gmap
+
+    a1, a2 = maps(7)
+    b1, b2 = maps(7)
+    assert (a1, a2) == (b1, b2)   # 同一個種子：第 1 局、第 2 局的圖都一樣
+    assert a1 != a2               # 同一次執行裡，每一局的圖不一樣
+    assert maps(8)[0] != a1
+
+
+def test_dir_moves_platform_and_sends_pos_to_both():
+    g = with_map(started())
+    out = g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    assert lines(out) == [(PC, "POS,3,6"), (ARDUINO, "POS,3,6")]  # (3,6) 是尖刺球：照常移動
+    assert g.pos == (3, 6) and g.strikes == 0
+    assert lines(g.tick(1.0), PC) == ["STATE,299,0,0,EXPLORE,3,6"]
+
+
+def test_dir_ignored_while_platform_is_moving():
+    g = with_map(started(GameConfig(move_time_ms=1000)))
+    g.handle(ARDUINO, msg("DIR,LEFT"), 1.0)
+    assert g.handle(ARDUINO, msg("DIR,LEFT"), 1.5) == []        # 還在移動
+    g.tick(1.5)
+    assert g.platform_moving
+    g.tick(2.0)
+    assert not g.platform_moving
+    assert lines(g.handle(ARDUINO, msg("DIR,LEFT"), 2.0), PC) == ["POS,1,7"]
+
+
+def test_wall_does_nothing_and_does_not_block_next_move():
+    g = with_map(started())
+    assert g.handle(ARDUINO, msg("DIR,DOWN"), 1.0) == []        # 撞牆：不動、不送任何訊息
+    assert g.pos == (3, 7) and g.strikes == 0
+    assert lines(g.handle(ARDUINO, msg("DIR,RIGHT"), 1.0), PC) == ["POS,4,7"]  # 馬上可以再按
+
+
+def test_dir_only_in_explore_only_from_arduino_only_with_buttons():
+    g = connected()
+    assert g.handle(ARDUINO, msg("DIR,UP"), 0.0) == []           # IDLE
+    g = with_map(started())
+    assert g.handle(PC, msg("DIR,UP"), 1.0) == []                # PC 送的不算
+    g = with_map(started(GameConfig(platform_input="voice")))
+    assert g.handle(ARDUINO, msg("DIR,UP"), 1.0) == []           # 改用語音時忽略方向鈕
+    g = with_map(started())
+    for i in (1, 2, 3):
+        g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON"), 1.0)
+    assert g.stage == OVER and g.handle(ARDUINO, msg("DIR,UP"), 5.0) == []
+
+
+@pytest.mark.parametrize("bad", ["DIR", "DIR,U", "DIR,up", "DIR,UP,1", "DIR,NORTH"])
+def test_bad_dir_is_protocol_error(bad):
+    g = with_map(started())
+    with pytest.raises(ProtocolError):
+        g.handle(ARDUINO, msg(bad), 1.0)
+    assert g.pos == (3, 7)
+
+
+def test_hello_resends_current_pos_not_start():
+    g = with_map(started())
+    g.handle(ARDUINO, msg("DIR,LEFT"), 1.0)
+    out = lines(g.handle(PC, msg("HELLO"), 3.0), PC)
+    assert out[:4] == ["ACK,HELLO", "MODULES,15", "MAP,8,8," + FIELD, "POS,2,7"]
+    assert out[-1] == "STATE,297,0,0,EXPLORE,2,7"
+
+
+def test_reset_clears_map_and_pos():
+    g = with_map(started())
+    g.handle(ARDUINO, msg("DIR,LEFT"), 1.0)
+    out = g.handle(PC, msg("RESET,1001"), 2.0)
+    assert (PC, "STATE,300,0,0,IDLE,0,0") in lines(out)          # IDLE 座標固定 0,0
+    assert g.gmap is None and g.pos == (0, 0)
+    assert g.handle(ARDUINO, msg("DIR,UP"), 3.0) == []
+
+
+def test_config_platform_input_and_move_time():
+    c = GameConfig.from_config({"game": {"move_time_ms": 600},
+                                "features": {"platform_input": "voice"}})
+    assert (c.move_time_ms, c.platform_input) == (600, "voice")
+    assert GameConfig.from_config({}).platform_input == "buttons"
+    with pytest.raises(ValueError):
+        GameConfig.from_config({"features": {"platform_input": "keyboard"}})

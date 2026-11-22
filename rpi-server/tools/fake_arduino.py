@@ -7,6 +7,7 @@
 
 - 收到 HELLO 會自動回 ACK,HELLO（握手）
 - 收到的每一行都會印出來（STATE 只在內容改變時印，加 --show-state 全印）
+- 收到 MAP 之後，每次收到 POS 就畫出地圖（@＝平台），代替點矩陣
 - 鍵盤輸入：
     w / a / s / d   送 DIR,UP / LEFT / DOWN / RIGHT
     start／reset    DEBUG,START（開局）／DEBUG,RESET（回 IDLE）；伺服器要加 --debug
@@ -24,7 +25,7 @@ import socket
 import sys
 import threading
 
-from keys import Keys, StateFilter  # 同一個資料夾的 tools/keys.py
+from keys import Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
 
 SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 
@@ -32,6 +33,7 @@ SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 class FakeArduino:
     def __init__(self, port: int, show_state: bool) -> None:
         self.states = StateFilter(show_state)
+        self.view = MapView()
         self.conn: socket.socket | None = None
         self.lock = threading.Lock()
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -71,6 +73,9 @@ class FakeArduino:
                 if not self.states.should_print(line):
                     continue
                 print(f"  <- {line}")
+                picture = self.view.feed(line)  # 收到 POS 時畫出地圖，代替點矩陣
+                if picture:
+                    print(picture)
         conn.close()
 
     def send(self, line: str) -> None:

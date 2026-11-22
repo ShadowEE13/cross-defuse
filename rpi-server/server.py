@@ -5,6 +5,7 @@
     python server.py --arduino socket://127.0.0.1:7000 # 接 tools/fake_arduino.py
     python server.py --log-level DEBUG                 # 連 STATE、POT、LEVER 都印出來
     python server.py --debug                           # 另外接受 DEBUG,START／DEBUG,RESET（測試用）
+    python server.py --seed 42                         # 固定地圖（同一個種子、同樣的開局順序＝同樣的地圖）
 
 正式開局、重開由 Unity 送 START,<seq>／RESET,<seq>（PROTOCOL 4.8），不用加 --debug。
 
@@ -88,10 +89,11 @@ def err_line(raw: str) -> str:
 
 
 class Server:
-    def __init__(self, cfg: dict, arduino_url: str | None, debug: bool = False) -> None:
+    def __init__(self, cfg: dict, arduino_url: str | None, debug: bool = False,
+                 seed: int | None = None) -> None:
         self.events: queue.Queue = queue.Queue()
         self._stop = threading.Event()
-        self.game = Game(GameConfig.from_config(cfg, debug=debug))
+        self.game = Game(GameConfig.from_config(cfg, debug=debug, seed=seed))
 
         net = cfg.get("network", {})
         self.udp = UdpLink(PC, int(net.get("listen_port", 5005)), int(net.get("pc_port", 5006)),
@@ -214,6 +216,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--debug", action="store_true",
                     help="另外接受除錯指令 DEBUG,START（開局）、DEBUG,RESET（回 IDLE），給假 Arduino、"
                          "fake_unity --remote 用；不在協定裡，正式 demo 不要加（Unity 送 START／RESET 不需要）")
+    ap.add_argument("--seed", type=int, default=None,
+                    help="地圖的亂數種子：同一個種子、同樣的開局順序就是同樣的地圖（測試、重現問題用）")
     args = ap.parse_args(argv)
 
     cfg, cfg_path = load_config(args.config)
@@ -225,7 +229,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.debug:
         log.warning("除錯模式：另外接受 DEBUG,START 開局、DEBUG,RESET 回 IDLE（任何一端送都可以）")
-    Server(cfg, args.arduino, debug=args.debug).run()
+    if args.seed is not None:
+        log.info("地圖種子 %d（同樣的開局順序會出同樣的地圖）", args.seed)
+    try:
+        server = Server(cfg, args.arduino, debug=args.debug, seed=args.seed)
+    except ValueError as exc:  # 例如 features.platform_input 填錯
+        raise SystemExit(f"設定檔有誤：{exc}") from exc
+    server.run()
 
 
 if __name__ == "__main__":

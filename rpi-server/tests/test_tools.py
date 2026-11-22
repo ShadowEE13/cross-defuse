@@ -23,3 +23,14 @@ def test_fake_arduino_and_remote_send_debug_commands():
     assert k.translate("fail BUTTON") == "FAIL,1,BUTTON"
     assert k.translate("w") == "DIR,UP"
     assert k.translate("POT,50") == "POT,50"
+
+
+def test_map_view_draws_platform_on_pos():
+    from keys import MapView
+    v = MapView()
+    assert v.feed("MAP,3,2,E.T1..") is None          # 先記住地圖，等 POS 再畫
+    assert v.feed("POS,1,1") == "       E . T\n       1 @ ."
+    assert v.feed("STATE,300,0,0,EXPLORE,1,1") is None
+    v.feed("STAGE,IDLE")                              # 回到 IDLE 就清掉
+    assert v.feed("POS,0,0") is None
+    assert v.feed("MAP,3,2,bad") is None and v.feed("POS,x,1") is None

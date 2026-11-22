@@ -3,12 +3,14 @@
 用本機 socket 假裝 PC（UDP）和 Arduino（TCP，伺服器用 socket:// 連），不需要硬體。
 """
 
+import random
 import socket
 import threading
 import time
 
 import pytest
 
+from crossdefuse import mapgen
 from server import Server, err_line
 
 
@@ -86,7 +88,7 @@ class FakeArduino:
         self.srv.close()
 
 
-def start_server(game: dict | None = None, debug: bool = False):
+def start_server(game: dict | None = None, debug: bool = False, seed: int | None = None):
     """開一台真的 Server（UDP＋socket:// 假 Arduino），回傳 (srv, th, ard, pc_send, pc_recv, close)。"""
     pytest.importorskip("serial")
     ard = FakeArduino()
@@ -98,7 +100,7 @@ def start_server(game: dict | None = None, debug: bool = False):
         "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1}},
         "game": game or {},
     }
-    srv = Server(cfg, None, debug=debug)
+    srv = Server(cfg, None, debug=debug, seed=seed)
     th = threading.Thread(target=srv.run, daemon=True)
     th.start()
     assert ard.ready.wait(3.0), "伺服器沒有跟假 Arduino 握手"
@@ -216,8 +218,13 @@ def recv_until(pc_recv, want: bytes, keep_state=False, limit=40) -> list[bytes]:
 
 def test_full_round_over_sockets():
     # 不加 --debug：正式開局由 Unity 送 START,<seq>（PROTOCOL 4.8）
-    srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2})
+    srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2}, seed=1)
+    # --seed 1 的第一局地圖（伺服器的 rng 是 Random(1)，第一次開局抽這張）
+    m = mapgen.generate(random.Random(1), n_clues=2)
+    sx, sy = m.start
     try:
+        # 先等假 Arduino 的開機 HELLO 被回過，不然它在開局後才到會觸發補送，多出一組 MAP／POS
+        assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"
         pc_send(b"HELLO\n")
         assert pc_recv() == b"ACK,HELLO\n"
         # 握手後就廣播 IDLE 的 STATE（PROTOCOL 4.3）
@@ -227,9 +234,18 @@ def test_full_round_over_sockets():
         pc_send(b"START,1795680000123\n")  # Unity 的 seq 是啟動時的 Unix 毫秒
         assert pc_recv() == b"ACK,1795680000123\n"
         assert pc_recv() == b"MODULES,15\n"
+        assert pc_recv() == (m.to_map_line() + "\n").encode()
+        assert pc_recv() == f"POS,{sx},{sy}\n".encode()
         assert pc_recv() == b"GAME_START,2\n"
         assert ard.wait_line("MODULES,") == "MODULES,15"
+        assert ard.wait_line("MAP,") == m.to_map_line()
+        assert ard.wait_line("POS,") == f"POS,{sx},{sy}"
         assert ard.wait_line("GAME_START,") == "GAME_START,2"
+
+        # 方向鈕：起點在最下面一列，往上一定走得動 → 兩端都收到 POS（PROTOCOL 4.5）
+        ard.send_raw(b"DIR,UP\r\n")
+        assert pc_recv() == f"POS,{sx},{sy - 1}\n".encode()
+        assert ard.wait_line("POS,") == f"POS,{sx},{sy - 1}"
 
         ard.send_raw(b"FAIL,1,BUTTON\r\n")
         assert ard.wait_line("ACK,1") == "ACK,1"
@@ -248,12 +264,14 @@ def test_full_round_over_sockets():
         assert pc_recv() == b"GAME_OVER,LOSE,TIME\n"
         assert ard.wait_line("GAME_OVER,") == "GAME_OVER,LOSE,TIME"
         # OVER 時 STATE 照常廣播，秒數停在 0
-        assert any(pc_recv(True) == b"STATE,0,1,0,OVER,0,0\n" for _ in range(20))
+        assert any(pc_recv(True) == f"STATE,0,1,0,OVER,{sx},{sy - 1}\n".encode() for _ in range(20))
 
         # Unity 漏收 GAME_OVER 時用 HELLO 補抓（PROTOCOL 4.1、4.3）
         pc_send(b"HELLO\n")
-        assert [pc_recv() for _ in range(6)] == [
-            b"ACK,HELLO\n", b"MODULES,15\n", b"STAGE,OVER\n",
+        assert [pc_recv() for _ in range(8)] == [
+            b"ACK,HELLO\n", b"MODULES,15\n", (m.to_map_line() + "\n").encode(),
+            f"POS,{sx},{sy - 1}\n".encode(),  # 補送的是平台現在的位置
+            b"STAGE,OVER\n",
             b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n"]
         assert th.is_alive()
     finally:
@@ -269,7 +287,9 @@ def test_reset_over_sockets(running):
     pc_send(b"HELLO\n")
     assert pc_recv() == b"ACK,HELLO\n"
     pc_send(b"START,1000\n")
-    assert [pc_recv() for _ in range(3)] == [b"ACK,1000\n", b"MODULES,15\n", b"GAME_START,300\n"]
+    got = [pc_recv() for _ in range(5)]
+    assert got[:2] == [b"ACK,1000\n", b"MODULES,15\n"] and got[-1] == b"GAME_START,300\n"
+    assert got[2].startswith(b"MAP,8,8,") and got[3].startswith(b"POS,")
     assert ard.wait_line("GAME_START,") == "GAME_START,300"
     pc_send(b"START,1000\n")              # 重送的 START：只回 ACK，不會再開一局
     assert pc_recv() == b"ACK,1000\n"

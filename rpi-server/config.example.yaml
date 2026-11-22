@@ -22,7 +22,9 @@ serial:
     baudrate: 115200
 
 features:
-  morse: true              # 12/3 判斷點落後、砍掉摩斯碼時改 false（MODULES 會從 15 變 13）
+  morse: false             # 摩斯碼。開發期間先關（MODULES 送 13），摩斯碼做好再改 true（15）；
+                           # 12/3 判斷點落後就一直關著。PROTOCOL 第 3 節
+  platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）或 voice（MAX78000 語音，KW，選做）
   finale: false            # 結尾（拔對線 → UNLOCK → FINAL → 轉鑰匙）。false：拔對線直接 GAME_OVER,WIN,DEFUSED
                            # 開發期間先關，結尾（⑤、Arduino ⑧）做好再改 true；PROTOCOL 第 3 節
 
@@ -34,6 +36,7 @@ game:
   max_strikes: 3           # 失誤上限，滿了就 GAME_OVER,LOSE,STRIKES
   state_interval_ms: 200   # 對 PC 廣播 STATE 的週期
   arduino_state_interval_ms: 1000  # 對 Arduino 送 STATE 的週期
+  move_time_ms: 1000       # 平台移一格的時間；這段時間內再按方向鈕不理（VR 平台慢慢移，避免暈眩）
 
 log:
   dir: logs                # 相對於 rpi-server/；每次啟動開一個新檔，*.log 不會被 commit
