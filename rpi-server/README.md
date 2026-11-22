@@ -33,8 +33,8 @@ pip install -r requirements-dev.txt
 
 ```bash
 python tools/fake_arduino.py       # 終端機 1：假 Arduino（等伺服器連進來）
-python server.py --debug           # 終端機 2：伺服器（--debug 才能用 start 開局，見下方「開局」）
-python tools/fake_unity.py         # 終端機 3：假 Unity（要測 Unity 時改成在 Unity 按 Play）
+python server.py                   # 終端機 2：伺服器
+python tools/fake_unity.py         # 終端機 3：假 Unity，打 start 開局（要測 Unity 時改成在 Unity 按 Play）
 ```
 
 - 沒有 `config.yaml` 時，`server.py` 會直接用 `config.example.yaml`，裡面的 Arduino 預設就是 `socket://127.0.0.1:7000`（假 Arduino）。
@@ -57,54 +57,68 @@ INFO    game   PC 已連上
 
 | 輸入 | 送出 | 哪一支 |
 |---|---|---|
-| `start`／`reset` | `DEBUG,START`／`DEBUG,RESET`（見下方「開局」） | 兩支都可以 |
+| `start`／`reset` | 假 Unity：`START,<自動編號>`／`RESET,<自動編號>`（跟 Unity 一樣，見下方「開局與重開」）。假 Arduino、假 Unity `--remote`：`DEBUG,START`／`DEBUG,RESET`（伺服器要加 `--debug`） | 兩支都可以 |
 | `fail BUTTON` | `FAIL,<自動編號>,BUTTON`（失誤 +1） | 假 Arduino（`BUTTON`、`MORSE`、`WIRES`、`FINAL` 只收 Arduino 送的） |
-| `fail TRAP`、`solved UNLOCK` | `FAIL,<自動編號>,TRAP`…… | 假 Unity（`TRAP`、`UNLOCK` 只收 PC 送的） |
+| `fail TRAP`、`solved UNLOCK` | `FAIL,<自動編號>,TRAP`……（`fail TRAP` 在 `EXPLORE` 算一次失誤，2 秒內再送不算） | 假 Unity（`TRAP`、`UNLOCK` 只收 PC 送的） |
 | `w` `a` `s` `d` | `DIR,UP`／`LEFT`／`DOWN`／`RIGHT` | 假 Arduino |
 | `h` | `HELLO` | 假 Unity |
 | 其他文字 | 原封不動送出，例如 `POT,50`；手打 `FAIL,1,BUTTON` 兩次可以測 seq 重送只回 `ACK` | 兩支都可以 |
 | `q` | 結束 | 兩支都可以 |
 
+- 假 Unity 的自動編號照 Unity 的做法，從啟動時的 Unix 毫秒開始（例如 `START,1795680000123`）；假 Arduino 從 1 開始。
 - `STATE` 只在內容改變時印（倒數時大約每秒一行）；加 `--show-state` 每一行都印。
 - 兩支都用 UTF-8 送，打中文可以測伺服器收到亂碼時會不會回 `ERR,?…` 並繼續執行。
 
-## 開局（測試用：`DEBUG,START`）
+## 開局與重開（PROTOCOL 4.8）
 
-正式由誰開局還沒定（PROTOCOL 第 6 節「開局、重開由誰觸發」）。在那之前先用**除錯指令**，**只寫在這份 README，不在協定裡**：
+正式的開局、重開都由 **Unity** 送，不用加 `--debug`：
 
-| 指令 | 什麼時候有效 | 結果 |
+| 指令（PC → 樹莓派） | 什麼時候有效 | 結果 |
 |---|---|---|
-| `DEBUG,START` | `IDLE` 或 `OVER` | 開一局：送 `MODULES`、`GAME_START,<秒數>` 給 PC 和 Arduino，開始倒數 |
-| `DEBUG,RESET` | 任何時候 | 回到 `IDLE`（不送 `GAME_OVER`），重新開始廣播 `STATE,<秒數>,0,0,IDLE,0,0` |
+| `START,<seq>` | `IDLE` 或 `OVER` | 回 `ACK,<seq>`，開一局：送 `MODULES`、`GAME_START,<秒數>` 給 PC 和 Arduino，開始倒數 |
+| `RESET,<seq>` | `IDLE` 以外 | 回 `ACK,<seq>`，結束這局（沒有勝負，不送 `GAME_OVER`），送 `STAGE,IDLE` 和一次 `STATE,<秒數>,0,0,IDLE,0,0` 給兩端，之後照常廣播 |
 
-- 伺服器要加 `--debug` 才收；沒加的話只記 log、不理它（正式 demo 不要加）。
-- PC（UDP）或 Arduino（Serial）哪一端送都可以：假 Unity、假 Arduino 打 `start`；組員可以在 Unity 加一個測試按鍵送 `DEBUG,START\n`。
+- 不管有沒有真的開局／重開，**一定回 `ACK,<seq>`**（遊戲中送 `START`、`IDLE` 時送 `RESET` 也一樣），Unity 才不會一直重送。有沒有開局看後面的 `GAME_START`、`STAGE`、`STATE`。
+- `seq` 和 Unity 的 `SOLVED`／`FAIL` 共用同一組遞增編號，從 Unity 啟動時的 Unix 毫秒開始（PROTOCOL 4.4）。
+- 伺服器記住開這局的 `START` 的 `seq`：PC 之後送來的 `SOLVED`、`FAIL`、`START`、`RESET` 只要比它小，就是上一局晚到的，只回 `ACK`、不處理（不會多算一次失誤，也不會把新的一局 `RESET` 掉）。
+- `START` 只收 PC 送的；Arduino 送的只回 `ACK`。
+
+### 測試用：除錯指令 `DEBUG,START`／`DEBUG,RESET`
+
+**只寫在這份 README，不在協定裡**。伺服器要加 `--debug` 才收（沒加的話只記 log、不理它；正式 demo 不要加）。
+
+- PC（UDP）或 Arduino（Serial）哪一端送都可以：假 Arduino 打 `start`／`reset` 送的就是這個。效果跟 `START`、`RESET` 一樣，但沒有 `seq`，不經過 seq 去重，也不改「這局 `START` 的 `seq`」。
 - 遊戲中送 `DEBUG,START` 會被忽略（避免誤按），要重來先 `reset`。
 - **真的 Unity 開著時**（它佔了 port 5006，假 Unity 開不起來），用假 Unity 的遙控器模式送 `start`：
 
   ```bash
+  python server.py --debug                            # 伺服器要加 --debug
   python tools/fake_unity.py --remote                 # 伺服器在同一台電腦
   python tools/fake_unity.py --remote --host <樹莓派 IP>
   ```
 
-  遙控器模式不佔 5006、不送 `HELLO`，只把打的字送出去，收不到伺服器的回覆（回覆都送到 Unity）。
+  遙控器模式不佔 5006、不送 `HELLO`，只把打的字送出去，收不到伺服器的回覆（回覆都送到 Unity）。遙控器的 `start`／`reset` 送的是 `DEBUG,START`／`DEBUG,RESET`，**不要手打 `START,<seq>`**：遙控器比 Unity 晚啟動，編號比較大，用它開的這局裡 Unity 送的事件都會被當成上一局的而忽略。
 
 ### v0.1 端到端測試（倒數同步）
 
-1. 終端機 1：`python server.py --debug --arduino COM5`（真的 Arduino；還沒有就用假 Arduino）。
+1. 終端機 1：`python server.py --arduino COM5`（真的 Arduino；還沒有就用假 Arduino）。
 2. Unity 按 Play（樹莓派 IP 填 `127.0.0.1`），應該收到 `ACK,HELLO`、`STATE,300,0,0,IDLE,0,0`。
-3. 終端機 2：`python tools/fake_unity.py --remote`，打 `start`。
+3. Unity 送 `START,<seq>` 開局（還沒做開局按鍵的話，伺服器改加 `--debug`，用 `python tools/fake_unity.py --remote` 打 `start`）。
 4. TM1637 和 VR 畫面一起從 05:00 往下數；倒數到 0 時兩邊都收到 `GAME_OVER,LOSE,TIME`（PC 連送 3 次）。
+5. Unity 送 `RESET,<seq>`：兩邊收到 `STAGE,IDLE`，回到開局前的畫面。
 
-## 目前做到哪（②）
+## 目前做到哪（協定 v0.4）
 
 | 已經有 | 還沒有（做到那一步才加） |
 |---|---|
 | 握手（PC、Arduino；Arduino 開機的 `HELLO` 也回 `ACK,HELLO`） | `CFG`、`MAP`、`POS`（③⑤；開局資料目前只有 `MODULES`） |
-| 倒數；`STATE` 廣播（PC 200 ms、Arduino 1 s；`IDLE`、`OVER` 也送） | 平台移動（`DIR`）、尖刺球（`TRAP`、`FAIL,TRAP`）（③） |
-| `FAIL,<seq>,BUTTON`／`MORSE` → `STRIKE`；滿 3 次 `GAME_OVER,LOSE,STRIKES` | 同步鎖（`POT`、`LEVER`）（④） |
-| `SOLVED,<seq>,BUTTON`／`MORSE` → `solved_mask` | 進 `SYNC` 的條件、`DEFUSE`／`UNLOCK`／`FINAL`、拔線、勝利（⑤） |
-| 每個事件都回 `ACK,<seq>`；依來源記錄 seq，重送只回 `ACK`；收到 `HELLO` 清掉該來源的紀錄 | 正式的開局方式（PROTOCOL 第 6 節） |
+| Unity 的 `START`／`RESET`（4.8）；測試用 `DEBUG,START`／`DEBUG,RESET`（`--debug`） | 地圖與平台移動（`DIR`、mapgen）（③） |
+| 倒數；`STATE` 廣播（PC 200 ms、Arduino 1 s；`IDLE`、`OVER` 也送） | 同步鎖（`POT`、`LEVER` 的轉送與判定）（④；快取的清除時機已經照 4.6 放好） |
+| `FAIL,<seq>,BUTTON`／`MORSE` → `STRIKE`；滿 3 次 `GAME_OVER,LOSE,STRIKES` | 進 `SYNC` 的條件、`DEFUSE`／`UNLOCK`／`FINAL`、拔線、勝利（⑤；`features.finale` 已經讀進來） |
+| `SOLVED,<seq>,BUTTON`／`MORSE` → `solved_mask` | |
+| 尖刺球 `FAIL,<seq>,TRAP`（PC）：只在 `EXPLORE` 算失誤，距離上一次算失誤的不到 `trap.cooldown_ms` 不算；平台不退回 | |
+| 每個事件、`START`、`RESET` 都回 `ACK,<seq>`；依來源記錄 seq，重送只回 `ACK`。開新局不清紀錄；Arduino 的 `HELLO`（或重新開埠）清 Arduino 的紀錄，PC 的 `HELLO` 不清 | |
+| PC 送來的 `seq` 比這局 `START` 小：上一局晚到的，只回 `ACK` | |
 | 倒數歸零 `GAME_OVER,LOSE,TIME`（PC 連送 3 次） | |
 | 遊戲中收到 `HELLO` 補送開局資料＋`STAGE`＋`STATE`；`OVER` 時最後再補 `GAME_OVER` | |
 | 收到 `ERR` 只記 log、不回；送給 Arduino 的每行至少隔 5 ms | |
@@ -178,14 +192,15 @@ cd ~/cross-defuse/rpi-server
 python3 -m venv .venv
 source .venv/bin/activate          # 每開一個新的終端機都要先 cd 再啟用
 pip install -r requirements-dev.txt
-python -m pytest -q                # 預期 60 passed
+python -m pytest -q                # 預期 91 passed
 cp config.example.yaml config.yaml # 接 Mega 時把 serial.arduino.port 改成 /dev/serial/by-id/...
-python server.py --debug
+python server.py
 ```
 
 - Raspberry Pi OS Bookworm 之後（Trixie 也一樣）不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。`pip install` 需要網路，熱點要開著。
 - 只要執行、不跑測試的話，裝 `requirements.txt` 就夠了。
-- 還沒有 Mega 時，在樹莓派上另開一個終端機跑 `python tools/fake_arduino.py`，PC 上跑 `python tools/fake_unity.py --host 172.20.10.14`，打 `start` 開局。失誤要從**假 Arduino** 打 `fail BUTTON`（中間是空格；從假 Unity 送會被忽略，只回 `ACK`）。
+- 已經有 `config.yaml` 的話，用 `diff config.example.yaml config.yaml` 看範本新增了哪些設定（例如 v0.4 的 `features.finale`、`trap.cooldown_ms`），補進去；沒補的話用程式裡的預設值（`finale: false`、`cooldown_ms: 2000`）。
+- 還沒有 Mega 時，在樹莓派上另開一個終端機跑 `python tools/fake_arduino.py`，PC 上跑 `python tools/fake_unity.py --host 172.20.10.14`，打 `start` 開局（送 `START,<seq>`）。失誤要從**假 Arduino** 打 `fail BUTTON`（中間是空格；從假 Unity 送會被忽略，只回 `ACK`）。
 - 查詢序列埠：`ls /dev/serial/by-id/`。用 by-id 的路徑比 `/dev/ttyACM0` 穩定，不會因為插拔順序不同而讓 Arduino 和 MAX78000 對調。
 - 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入（`groups` 要看得到 `dialout`）。
 - 供電：`vcgencmd get_throttled` 要是 `throttled=0x0`（`0x50000` 代表開機後曾經電壓不足，`0x50005` 是現在就不足）。11/20 實測：原廠變壓器、5V 2A 行動電源只跑伺服器時都是 `0x0`；正式的行動電源口 A 要能給 5V 3A，接上 Mega 和所有模組後要再測一次。
@@ -201,7 +216,7 @@ python server.py --debug
 | `--config <檔案>` | 指定設定檔（預設 `config.yaml`，沒有就用 `config.example.yaml`） |
 | `--arduino <位置>` | 覆蓋 `serial.arduino.port`，例如 `COM5`、`socket://127.0.0.1:7000` |
 | `--log-level DEBUG` | 終端機也印出 `STATE`、`POT`、`LEVER` 這些頻繁的訊息 |
-| `--debug` | 接受除錯指令 `DEBUG,START`、`DEBUG,RESET`（見「開局」）；正式 demo 不要加 |
+| `--debug` | 另外接受除錯指令 `DEBUG,START`、`DEBUG,RESET`（見「開局與重開」）；Unity 送 `START`／`RESET` 不需要，正式 demo 不要加 |
 
 `config.example.yaml` 裡跟遊戲有關的設定：
 
@@ -211,6 +226,8 @@ python server.py --debug
 | `game.max_strikes` | 3 | 失誤上限 |
 | `game.state_interval_ms`／`arduino_state_interval_ms` | 200／1000 | `STATE` 廣播週期 |
 | `features.morse` | true | 砍掉摩斯碼時改 false，`MODULES` 從 15 變 13 |
+| `features.finale` | false | 結尾（`UNLOCK` → `FINAL` → 轉拆彈鑰匙）。false 時拔對線直接 `GAME_OVER,WIN,DEFUSED`；開發期間先關，⑤ 才用到 |
+| `trap.cooldown_ms` | 2000 | `FAIL,TRAP` 算一次失誤後，這段時間內再收到只回 `ACK`（保險；Unity 自己有約 2 秒無敵） |
 | `serial.arduino.line_gap_ms` | 5 | 連續送好幾行給 Arduino 時，每行至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes） |
 
 每次啟動都會在 `logs/` 開一個新的 log 檔，完整記錄每一行收發（含時間），debug 時看這個。`*.log` 不會被 commit。
@@ -223,8 +240,9 @@ python -m pytest
 
 不需要硬體：
 
-- `tests/test_game.py`：遊戲邏輯（倒數、`STATE` 週期、失誤、seq、`GAME_OVER`、`HELLO` 補送），時間用假的，不用等。
-- `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `DEBUG,START` → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓），約 5 秒跑完。
+- `tests/test_game.py`：遊戲邏輯（`START`／`RESET`、倒數、`STATE` 週期、失誤、尖刺球冷卻、seq 與上一局晚到的事件、`GAME_OVER`、`HELLO` 補送、`LEVER`／`POT` 快取），時間用假的，不用等。
+- `tests/test_tools.py`：假程式的快捷鍵（假 Unity 的 `start` 送 `START,<seq>`）。
+- `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `START` → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓），再測一次 `START` → `RESET`，約 6 秒跑完。
 
 ## 架構
 

@@ -199,7 +199,7 @@ def test_arduino_boot_hello_handshake(running):
 
 
 # ---------------------------------------------------------------------------
-# ② 遊戲流程（--debug 開局、倒數、失誤、seq、GAME_OVER、OVER 時補抓）
+# 遊戲流程（v0.4：Unity 送 START 開局、倒數、失誤、seq、GAME_OVER、OVER 時補抓、RESET）
 # ---------------------------------------------------------------------------
 
 
@@ -215,7 +215,8 @@ def recv_until(pc_recv, want: bytes, keep_state=False, limit=40) -> list[bytes]:
 
 
 def test_full_round_over_sockets():
-    srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2}, debug=True)
+    # 不加 --debug：正式開局由 Unity 送 START,<seq>（PROTOCOL 4.8）
+    srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2})
     try:
         pc_send(b"HELLO\n")
         assert pc_recv() == b"ACK,HELLO\n"
@@ -223,7 +224,8 @@ def test_full_round_over_sockets():
         assert recv_until(pc_recv, b"STATE,", keep_state=True)[-1] == b"STATE,2,0,0,IDLE,0,0\n"
         assert ard.wait_line("STATE,") == "STATE,2,0,0,IDLE,0,0"
 
-        pc_send(b"DEBUG,START\n")
+        pc_send(b"START,1795680000123\n")  # Unity 的 seq 是啟動時的 Unix 毫秒
+        assert pc_recv() == b"ACK,1795680000123\n"
         assert pc_recv() == b"MODULES,15\n"
         assert pc_recv() == b"GAME_START,2\n"
         assert ard.wait_line("MODULES,") == "MODULES,15"
@@ -256,6 +258,31 @@ def test_full_round_over_sockets():
         assert th.is_alive()
     finally:
         close()
+
+
+def test_reset_over_sockets(running):
+    """RESET：回 ACK，不送 GAME_OVER，改送 STAGE,IDLE＋IDLE 的 STATE 給兩端（PROTOCOL 4.8）。"""
+    srv, th, ard, pc_send, pc_recv = running
+    # 先等假 Arduino 的開機 HELLO 被回過（連上後約 0.3 秒才送）。不然它在開局後才到，
+    # 伺服器會照 4.1 補送整局（STAGE,EXPLORE……），下面就分不出是哪一個 STAGE
+    assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"
+    pc_send(b"HELLO\n")
+    assert pc_recv() == b"ACK,HELLO\n"
+    pc_send(b"START,1000\n")
+    assert [pc_recv() for _ in range(3)] == [b"ACK,1000\n", b"MODULES,15\n", b"GAME_START,300\n"]
+    assert ard.wait_line("GAME_START,") == "GAME_START,300"
+    pc_send(b"START,1000\n")              # 重送的 START：只回 ACK，不會再開一局
+    assert pc_recv() == b"ACK,1000\n"
+    ard.lines.clear()                      # 開局前 IDLE 的 STATE 不要被下面誤認
+    pc_send(b"RESET,1001\n")
+    assert pc_recv() == b"ACK,1001\n"
+    assert pc_recv() == b"STAGE,IDLE\n"
+    assert any(pc_recv(True) == b"STATE,300,0,0,IDLE,0,0\n" for _ in range(10))
+    assert ard.wait_line("STAGE,") == "STAGE,IDLE"
+    assert ard.wait_line("STATE,300,0,0,IDLE") == "STATE,300,0,0,IDLE,0,0"
+    assert srv.game.stage == "IDLE"
+    assert not any(line.startswith("GAME_OVER") for line in ard.lines)
+    assert_alive(th, pc_send, pc_recv)
 
 
 def test_bad_event_from_arduino_gets_err(running):

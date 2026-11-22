@@ -27,9 +27,14 @@ def connected(cfg=None, now=0.0):
     return g
 
 
-def started(cfg=None, now=0.0):
+# Unity 的 seq 從啟動時的 Unix 毫秒開始（PROTOCOL 4.4）；測試裡用小一點的數字比較好讀
+START_SEQ = 1000
+
+
+def started(cfg=None, now=0.0, start_seq=START_SEQ):
+    """Unity 送 START 開好一局的 Game（PROTOCOL 4.8）。PC 之後的事件 seq 要比 start_seq 大。"""
     g = connected(cfg, now)
-    g.handle(PC, msg("DEBUG,START"), now)
+    g.handle(PC, msg(f"START,{start_seq}"), now)
     g.tick(now)
     return g
 
@@ -76,7 +81,89 @@ def test_err_is_not_answered():
     assert g.handle(ARDUINO, msg("ERR,STATE,1"), 0.0) == []
 
 
-# --- 開局（DEBUG,START）----------------------------------------------------------
+# --- 開局與重開（PROTOCOL 4.8）-------------------------------------------------------
+
+
+def test_start_sends_ack_modules_and_game_start_to_both():
+    g = connected()
+    out = g.handle(PC, msg("START,1000"), 1.0)
+    assert lines(out, PC) == ["ACK,1000", "MODULES,15", "GAME_START,300"]
+    assert lines(out, ARDUINO) == ["MODULES,15", "GAME_START,300"]
+    assert g.stage == EXPLORE and g.start_seq == 1000
+    # 開局後下一次 tick 立刻送 STATE
+    assert lines(g.tick(1.0), PC) == ["STATE,300,0,0,EXPLORE,0,0"]
+
+
+def test_start_works_without_debug_flag_and_with_unix_ms_seq():
+    g = connected(GameConfig(debug=False))
+    out = g.handle(PC, msg("START,1795680000123"), 0.0)  # Unity 真正的 seq 長這樣（64-bit）
+    assert lines(out, PC)[:2] == ["ACK,1795680000123", "MODULES,15"]
+    assert g.stage == EXPLORE
+
+
+def test_start_while_playing_only_acks():
+    g = started()
+    out = g.handle(PC, msg("START,1001"), 1.0)
+    assert lines(out) == [(PC, "ACK,1001")]
+    assert g.stage == EXPLORE and g.start_seq == START_SEQ
+
+
+def test_start_from_arduino_is_ignored():
+    g = connected()
+    assert lines(g.handle(ARDUINO, msg("START,5"), 0.0)) == [(ARDUINO, "ACK,5")]
+    assert g.stage == IDLE and g.start_seq is None
+
+
+def test_reset_sends_stage_idle_and_state_then_keeps_broadcasting():
+    g = started(GameConfig(time_limit_sec=300))
+    g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)
+    out = g.handle(PC, msg("RESET,1001"), 2.0)
+    # 不送 GAME_OVER；STAGE,IDLE 之後馬上送一次 IDLE 的 STATE
+    assert lines(out) == [(PC, "ACK,1001"),
+                          (PC, "STAGE,IDLE"), (PC, "STATE,300,0,0,IDLE,0,0"),
+                          (ARDUINO, "STAGE,IDLE"), (ARDUINO, "STATE,300,0,0,IDLE,0,0")]
+    assert g.stage == IDLE and g.strikes == 0 and g.result is None
+    assert g.tick(2.1) == []                                    # 剛送過，200 ms 內不重複
+    assert lines(g.tick(2.2), PC) == ["STATE,300,0,0,IDLE,0,0"]  # 之後照常廣播
+    g.tick(50.0)
+    assert g.remaining_sec == 300                               # 倒數停了
+
+
+def test_reset_in_idle_only_acks():
+    g = connected()
+    assert lines(g.handle(PC, msg("RESET,7"), 0.0)) == [(PC, "ACK,7")]
+
+
+def test_reset_from_over_then_start_again():
+    g = started()
+    for i in (1, 2, 3):
+        g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON" if i == 1 else f"FAIL,{i},MORSE"), 1.0)
+    assert g.stage == OVER
+    assert lines(g.handle(PC, msg("RESET,1001"), 2.0), PC)[:2] == ["ACK,1001", "STAGE,IDLE"]
+    out = g.handle(PC, msg("START,1002"), 3.0)
+    assert lines(out, PC) == ["ACK,1002", "MODULES,15", "GAME_START,300"]
+    assert g.strikes == 0 and g.start_seq == 1002
+
+
+def test_start_directly_from_over():
+    g = started()
+    for i in (1, 2, 3):
+        g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON" if i == 1 else f"FAIL,{i},MORSE"), 1.0)
+    out = g.handle(PC, msg("START,1005"), 2.0)  # OVER 也接受 START
+    assert "GAME_START,300" in lines(out, PC)
+    assert g.stage == EXPLORE and g.strikes == 0
+
+
+@pytest.mark.parametrize("bad", ["START", "START,abc", "START,1,2", "START,-5", "RESET",
+                                 "RESET,1_0", "START,+3"])
+def test_bad_start_reset_is_protocol_error(bad):
+    g = connected()
+    with pytest.raises(ProtocolError):
+        g.handle(PC, msg(bad), 0.0)
+    assert g.stage == IDLE
+
+
+# --- 除錯指令 DEBUG,START／DEBUG,RESET（只在 --debug，不在協定裡）------------------------
 
 
 def test_debug_start_needs_debug_flag():
@@ -85,14 +172,12 @@ def test_debug_start_needs_debug_flag():
     assert g.stage == IDLE
 
 
-def test_start_sends_modules_and_game_start_to_both():
+def test_debug_start_sends_modules_and_game_start_without_touching_start_seq():
     g = connected()
     out = g.handle(PC, msg("DEBUG,START"), 1.0)
     assert lines(out, PC) == ["MODULES,15", "GAME_START,300"]
     assert lines(out, ARDUINO) == ["MODULES,15", "GAME_START,300"]
-    assert g.stage == EXPLORE
-    # 開局後下一次 tick 立刻送 STATE
-    assert lines(g.tick(1.0), PC) == ["STATE,300,0,0,EXPLORE,0,0"]
+    assert g.stage == EXPLORE and g.start_seq is None
 
 
 def test_modules_without_morse_is_13():
@@ -101,12 +186,12 @@ def test_modules_without_morse_is_13():
     assert "MODULES,13" in lines(out, ARDUINO)
 
 
-def test_start_ignored_while_playing_and_reset_goes_idle():
+def test_debug_start_ignored_while_playing_and_debug_reset_goes_idle():
     g = started()
     assert g.handle(PC, msg("DEBUG,START"), 1.0) == []
-    g.handle(PC, msg("DEBUG,RESET"), 2.0)
-    assert g.stage == IDLE
-    assert lines(g.tick(2.0), PC) == ["STATE,300,0,0,IDLE,0,0"]
+    out = g.handle(ARDUINO, msg("DEBUG,RESET"), 2.0)  # 任何一端送都可以；跟 RESET 一樣送 STAGE,IDLE
+    assert lines(out, PC) == ["STAGE,IDLE", "STATE,300,0,0,IDLE,0,0"]
+    assert g.stage == IDLE and g.start_seq == START_SEQ
 
 
 def test_bad_debug_action_is_protocol_error():
@@ -183,25 +268,170 @@ def test_three_strikes_lose():
     assert g.remaining_sec == 297  # 結束後倒數停在結束時的值
 
 
-def test_seq_is_per_source_and_hello_clears_only_that_source():
-    g = started()
-    g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)
-    assert lines(g.handle(PC, msg("FAIL,1,TRAP"), 1.0)) == [(PC, "ACK,1")]  # PC 的 1 是另一個
-    g.handle(ARDUINO, msg("HELLO"), 2.0)            # Arduino 重開機
-    g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 3.0)    # seq 從 1 重新算 → 要算
-    assert g.strikes == 2
-    out = g.handle(PC, msg("FAIL,1,TRAP"), 3.0)     # PC 的紀錄沒被清 → 只回 ACK
-    assert lines(out) == [(PC, "ACK,1")]
+def test_seq_is_per_source_and_only_arduino_hello_clears():
+    g = started(GameConfig(max_strikes=9))
+    g.handle(ARDUINO, msg("FAIL,1001,BUTTON"), 1.0)
+    out = g.handle(PC, msg("FAIL,1001,TRAP"), 1.0)  # PC 的 1001 是另一個來源的，要算
+    assert lines(out) == [(PC, "ACK,1001"), (ARDUINO, "STRIKE,2")]
+    g.handle(ARDUINO, msg("HELLO"), 4.0)              # Arduino 重開機：清 Arduino 的紀錄
+    g.handle(ARDUINO, msg("FAIL,1001,BUTTON"), 4.0)   # seq 從頭算 → 要算
+    assert g.strikes == 3
+    g.handle(PC, msg("HELLO"), 5.0)                   # v0.4：PC 的 HELLO 不清 PC 的紀錄
+    assert lines(g.handle(PC, msg("FAIL,1001,TRAP"), 8.0)) == [(PC, "ACK,1001")]
+    assert g.strikes == 3
+    assert g.start_seq == START_SEQ                   # 也不清這局 START 的 seq
 
 
-def test_new_game_clears_seq_and_state():
+def test_new_game_keeps_seq_records_but_resets_round():
     g = started()
     g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)
-    g.handle(PC, msg("DEBUG,RESET"), 2.0)
-    g.handle(PC, msg("DEBUG,START"), 3.0)
+    g.handle(PC, msg("RESET,1001"), 2.0)
+    g.handle(PC, msg("START,1002"), 3.0)
     assert g.strikes == 0
-    g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 4.0)
+    # v0.4：開新局不清 seq 紀錄。Arduino 沒重開時 seq 一直往上加，不會撞號；
+    # 撞到就是重送，只回 ACK
+    assert lines(g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 4.0)) == [(ARDUINO, "ACK,1")]
+    assert g.strikes == 0
+    g.handle(ARDUINO, msg("FAIL,2,BUTTON"), 4.0)
     assert g.strikes == 1
+
+
+# --- 上一局晚到的事件（PROTOCOL 4.4、4.8 RESET 第 5 點）------------------------------------
+
+
+def test_pc_events_older_than_this_start_are_ignored():
+    g = started(start_seq=2000)
+    assert lines(g.handle(PC, msg("FAIL,1999,TRAP"), 1.0)) == [(PC, "ACK,1999")]
+    assert g.strikes == 0
+    assert lines(g.handle(PC, msg("RESET,1999"), 1.0)) == [(PC, "ACK,1999")]  # 重送的舊 RESET
+    assert g.stage == EXPLORE
+    g.handle(PC, msg("FAIL,2001,TRAP"), 1.0)  # 這局的事件照常算
+    assert g.strikes == 1
+
+
+def test_late_event_from_previous_round_does_not_count_in_new_round():
+    g = started(start_seq=1000)
+    g.handle(PC, msg("RESET,1003"), 1.0)
+    g.handle(PC, msg("START,1004"), 2.0)
+    # 上一局送的 FAIL,1002,TRAP 卡在路上，新的一局開始後才到
+    assert lines(g.handle(PC, msg("FAIL,1002,TRAP"), 3.0)) == [(PC, "ACK,1002")]
+    assert g.strikes == 0
+
+
+def test_old_start_never_opens_a_round():
+    g = started(start_seq=1000)
+    g.handle(PC, msg("RESET,1001"), 1.0)
+    # 很久以前卡住的 START（比這局 START 舊）在 IDLE 時才到：只回 ACK、不開局
+    assert lines(g.handle(PC, msg("START,999"), 2.0)) == [(PC, "ACK,999")]
+    assert g.stage == IDLE
+    # 這局 START 的重送也不會再開一局（就算它已經被擠出 seq 紀錄）
+    for i in range(70):
+        g.handle(PC, msg(f"FAIL,{1100 + i},TRAP"), 3.0)  # IDLE 時只回 ACK，但會擠掉舊紀錄
+    assert lines(g.handle(PC, msg("START,1000"), 4.0)) == [(PC, "ACK,1000")]
+    assert g.stage == IDLE
+
+
+def test_duplicate_start_in_over_does_not_reopen():
+    g = started()
+    for i in (1, 2, 3):
+        g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON" if i == 1 else f"FAIL,{i},MORSE"), 1.0)
+    assert lines(g.handle(PC, msg(f"START,{START_SEQ}"), 2.0)) == [(PC, f"ACK,{START_SEQ}")]
+    assert g.stage == OVER
+
+
+def test_arduino_seq_is_not_compared_with_start_seq():
+    g = started(start_seq=1795680000123)
+    g.handle(ARDUINO, msg("FAIL,1,BUTTON"), 1.0)  # Arduino 的 seq 從 1 開始，跟 START 無關
+    assert g.strikes == 1
+
+
+# --- 尖刺球（PROTOCOL 4.5）-----------------------------------------------------------
+
+
+def test_trap_strikes_in_explore_with_cooldown():
+    g = started(GameConfig(max_strikes=9))
+    out = g.handle(PC, msg("FAIL,1001,TRAP"), 1.0)
+    assert lines(out) == [(PC, "ACK,1001"), (ARDUINO, "STRIKE,1")]  # 平台不退回、不送 POS
+    assert lines(g.handle(PC, msg("FAIL,1002,TRAP"), 2.9)) == [(PC, "ACK,1002")]  # 冷卻中
+    assert g.strikes == 1
+    g.handle(PC, msg("FAIL,1003,TRAP"), 3.0)  # 距離上一次算失誤的剛好 2 秒 → 算
+    assert g.strikes == 2
+    g.handle(PC, msg("FAIL,1004,TRAP"), 4.0)  # 冷卻從上一次「算失誤」的時間起算
+    assert g.strikes == 2
+
+
+def test_trap_cooldown_from_config():
+    g = started(GameConfig.from_config({"trap": {"cooldown_ms": 500}}))
+    g.handle(PC, msg("FAIL,1001,TRAP"), 1.0)
+    g.handle(PC, msg("FAIL,1002,TRAP"), 1.5)
+    assert g.strikes == 2
+
+
+def test_trap_three_strikes_lose():
+    g = started()
+    for i, t in ((1001, 1.0), (1002, 4.0), (1003, 7.0)):
+        out = g.handle(PC, msg(f"FAIL,{i},TRAP"), t)
+    assert lines(out, PC) == ["ACK,1003"] + ["GAME_OVER,LOSE,STRIKES"] * 3
+    assert g.stage == OVER
+
+
+def test_trap_outside_explore_and_wrong_combos_only_ack():
+    g = connected()
+    assert lines(g.handle(PC, msg("FAIL,1,TRAP"), 0.0)) == [(PC, "ACK,1")]  # IDLE
+    g = started()
+    assert lines(g.handle(ARDUINO, msg("FAIL,1,TRAP"), 1.0)) == [(ARDUINO, "ACK,1")]  # 不對的那一端
+    assert lines(g.handle(PC, msg("SOLVED,1001,TRAP"), 1.0)) == [(PC, "ACK,1001")]   # 表裡沒有
+    assert lines(g.handle(PC, msg("FAIL,1002,UNLOCK"), 1.0)) == [(PC, "ACK,1002")]
+    assert lines(g.handle(PC, msg("SOLVED,1003,SYNC"), 1.0)) == [(PC, "ACK,1003")]
+    assert g.strikes == 0
+
+
+def test_trap_cooldown_resets_on_new_round_and_reset():
+    g = started(GameConfig(max_strikes=9))
+    g.handle(PC, msg("FAIL,1001,TRAP"), 1.0)
+    g.handle(PC, msg("RESET,1002"), 1.2)
+    g.handle(PC, msg("START,1003"), 1.4)
+    g.handle(PC, msg("FAIL,1004,TRAP"), 1.6)  # 新的一局冷卻歸零，0.6 秒後也算
+    assert g.strikes == 1
+
+
+# --- LEVER／POT 快取（PROTOCOL 4.6；轉送在 ④ 才做）-------------------------------------------
+
+
+def _dirty(g):
+    g.last_lever_sent, g.latest_pot = 30, 64
+
+
+def test_sync_cache_cleared_on_arduino_hello_start_reset_and_reconnect():
+    g = started()
+    _dirty(g)
+    g.handle(PC, msg("HELLO"), 1.0)  # PC 的 HELLO 不清
+    assert (g.last_lever_sent, g.latest_pot) == (30, 64)
+    g.handle(ARDUINO, msg("HELLO"), 1.0)
+    assert (g.last_lever_sent, g.latest_pot) == (None, None)
+
+    _dirty(g)
+    g.handle(PC, msg("RESET,1001"), 2.0)
+    assert (g.last_lever_sent, g.latest_pot) == (None, None)
+
+    _dirty(g)
+    g.handle(PC, msg("START,1002"), 3.0)
+    assert (g.last_lever_sent, g.latest_pot) == (None, None)
+
+    _dirty(g)
+    g.on_link(ARDUINO, True, 4.0)  # 重新開埠＝Arduino 重開機
+    assert (g.last_lever_sent, g.latest_pot) == (None, None)
+
+
+# --- 設定檔 -----------------------------------------------------------------------
+
+
+def test_config_defaults_and_new_keys():
+    c = GameConfig.from_config({})
+    assert (c.morse, c.finale, c.trap_cooldown_ms) == (True, False, 2000)
+    c = GameConfig.from_config({"features": {"morse": False, "finale": True},
+                                "trap": {"cooldown_ms": 1500}})
+    assert (c.morse, c.finale, c.trap_cooldown_ms, c.enabled_mask) == (False, True, 1500, 13)
 
 
 def test_fail_outside_explore_is_ignored_but_acked():
@@ -212,7 +442,7 @@ def test_fail_outside_explore_is_ignored_but_acked():
 
 def test_event_from_wrong_side_is_ignored():
     g = started()
-    assert lines(g.handle(PC, msg("FAIL,1,BUTTON"), 1.0)) == [(PC, "ACK,1")]
+    assert lines(g.handle(PC, msg("FAIL,1001,BUTTON"), 1.0)) == [(PC, "ACK,1001")]
     assert g.strikes == 0
 
 
@@ -232,7 +462,7 @@ def test_disabled_morse_is_ignored():
 
 
 @pytest.mark.parametrize("bad", ["FAIL,1", "FAIL,x,BUTTON", "FAIL,-1,BUTTON",
-                                 "SOLVED,1,KEYPAD", "FAIL,1,BUTTON,2"])
+                                 "SOLVED,1,KEYPAD", "FAIL,1,BUTTON,2", "FAIL,1_0,BUTTON"])
 def test_bad_event_is_protocol_error(bad):
     g = started()
     with pytest.raises(ProtocolError):
