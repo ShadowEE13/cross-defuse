@@ -225,7 +225,7 @@ python server.py
 | `game.time_limit_sec` | 300 | 倒數秒數；開局前的 `STATE` 也送這個值 |
 | `game.max_strikes` | 3 | 失誤上限 |
 | `game.state_interval_ms`／`arduino_state_interval_ms` | 200／1000 | `STATE` 廣播週期 |
-| `features.morse` | true | 砍掉摩斯碼時改 false，`MODULES` 從 15 變 13 |
+| `features.morse` | false | 摩斯碼。開發期間先關（`MODULES` 送 13），做好再改 true（15）；12/3 判斷點落後就一直關著。設定檔沒寫這一項時當作 true |
 | `features.finale` | false | 結尾（`UNLOCK` → `FINAL` → 轉拆彈鑰匙）。false 時拔對線直接 `GAME_OVER,WIN,DEFUSED`；開發期間先關，⑤ 才用到 |
 | `trap.cooldown_ms` | 2000 | `FAIL,TRAP` 算一次失誤後，這段時間內再收到只回 `ACK`（保險；Unity 自己有約 2 秒無敵） |
 | `serial.arduino.line_gap_ms` | 5 | 連續送好幾行給 Arduino 時，每行至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes） |
