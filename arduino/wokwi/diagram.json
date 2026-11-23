@@ -96,7 +96,7 @@
       "top": -150,
       "left": -60,
       "attrs": {
-        "common": "cathode"
+        "common": "anode"
       }
     },
     {
@@ -311,8 +311,8 @@
     ],
     [
       "rgb1:COM",
-      "mega:GND.1",
-      "black",
+      "mega:5V",
+      "red",
       []
     ],
     [
