@@ -95,9 +95,9 @@ flowchart LR
 | 端 | 已完成（已合併進 `dev`） | 還沒做 |
 |---|---|---|
 | 通訊協定 | v0.4 定案（PR #14） | 試玩後調數值 |
-| Arduino | ① 韌體骨架（PR #8）、② 倒數／LCD／失誤燈／蜂鳴器（PR #12）、③ 方向鈕＋點矩陣（PR #18），都在 Mega 上實機測過 | ④ 同步鎖 → ⑤ 按鈕 → ⑥ 拔線 → ⑦ 全部模組一起接 → ⑧ 結尾 → ⑨ 摩斯碼 |
-| 樹莓派 | ① 伺服器骨架（PR #10）、② 遊戲迴圈：倒數、`STATE`、失誤、`GAME_OVER`（PR #11）；實機部署（PR #17）；協定 v0.4：Unity 送 `START`／`RESET`、尖刺球冷卻、`features.finale`（PR #22）；③ 地圖與平台：隨機地圖、`MAP`／`POS`、方向鈕移動平台（PR #23） | ④ 同步鎖 → ⑤ 階段與出題 → ⑥ 開機自動啟動 |
-| 硬體 | 零件表、供電、接線表（PR #19） | 炸彈盒：量尺寸重畫開孔 → 紙板版 → 正式版 |
+| Arduino | ① 韌體骨架（PR #8）、② 倒數／LCD／失誤燈／蜂鳴器（PR #12）、③ 方向鈕＋點矩陣（PR #18）、⑤ 按鈕：常閉大按鈕＋RGB 燈條、TAP／HOLD 判題（PR #26），都在 Mega 上實機測過、接伺服器跑過端到端 | ④ 同步鎖 → ⑥ 拔線 → ⑦ 全部模組一起接 → ⑧ 結尾 → ⑨ 摩斯碼 |
+| 樹莓派 | ① 伺服器骨架（PR #10）、② 遊戲迴圈：倒數、`STATE`、失誤、`GAME_OVER`（PR #11）；實機部署（PR #17）；協定 v0.4：Unity 送 `START`／`RESET`、尖刺球冷卻、`features.finale`（PR #22）；③ 地圖與平台：隨機地圖、`MAP`／`POS`、方向鈕移動平台（PR #23）；出題：開局送 `CFG`、按鈕解開＋平台停在出口才進 `SYNC`（PR #25）；④ 同步鎖：`POT`／`LEVER` 轉送、對準 1.5 秒 → `DEFUSE`（PR #27） | ⑤ 拔線、結尾、勝利 → ⑥ 開機自動啟動 |
+| 硬體 | 零件表、供電、接線表（PR #19）；RGB 燈條改共陽（PR #26） | 炸彈盒：量尺寸重畫開孔 → 紙板版 → 正式版 |
 | VR | Unity 專案建立、接收 `STATE` 同步倒數（PR #20，Windows 本機用假 Arduino 測過） | TODO（VR 負責人補上） |
 
 | 里程碑 | 日期 | 條件 |
@@ -114,7 +114,7 @@ flowchart LR
 - PC（Windows，可執行 Meta Quest Link）、Meta Quest 3S＋Link 線
 - Raspberry Pi 4 Model B（4 GB）＋microSD
 - Arduino Mega 2560
-- 面板元件：MAX7219 8×8 點矩陣、TM1637 四位數七段顯示器、16×2 I²C LCD、22 mm 電玩按鈕 ×5、φ25 蘑菇頭按鈕（常閉）、RGB LED、可變電阻 ×2、SG90、MG90S、鑰匙開關、LED ×4（失誤燈 3＋摩斯 1）、無源蜂鳴器、5 條拔線
+- 面板元件：MAX7219 8×8 點矩陣、TM1637 四位數七段顯示器、16×2 I²C LCD、22 mm 電玩按鈕 ×5、φ25 蘑菇頭按鈕（常閉）、RGB LED（共陽）、可變電阻 ×2、SG90、MG90S、鑰匙開關、LED ×4（失誤燈 3＋摩斯 1）、無源蜂鳴器、5 條拔線
 - 行動電源（5V 雙口，其中一口能給 3 A）
 - MAX78000FTHR（選做）
 
@@ -203,7 +203,7 @@ INFO    game   PC 已連上
 
 | 對象 | 怎麼測 | 需要硬體嗎 |
 |---|---|---|
-| 樹莓派伺服器 | `cd rpi-server && python -m pytest`（遊戲邏輯、地圖生成、連線、亂碼、整局流程） | 不用 |
+| 樹莓派伺服器 | `cd rpi-server && python -m pytest`（遊戲邏輯、地圖生成、出題、同步鎖、連線、亂碼、整局流程） | 不用 |
 | Arduino 韌體 | `bash arduino/tests/run.sh`（g++ 編 Mega、Uno 腳位各一次，Linux／WSL／MSYS2） | 不用 |
 | Arduino 接線 | Wokwi 模擬（[arduino/wokwi/README.md](arduino/wokwi/README.md)） | 不用 |
 | Arduino 實機 | Serial Monitor 手打指令；`arduino/tools/serial_burst.py` 壓力測試（看 `loopmax_us` 要在 5000 以內） | Mega |
@@ -251,13 +251,16 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤
 | `feature/hw-firmware-base` | Arduino ① 韌體骨架、指令解析、Wokwi | 已合併（PR #8） |
 | `feature/hw-countdown` | Arduino ② TM1637 倒數、蜂鳴器、LCD、失誤燈 | 已合併（PR #12） |
 | `feature/hw-dpad-matrix` | Arduino ③ 方向鈕、點矩陣、單排排線腳位 | 已合併（PR #18） |
-| `feature/hw-sync`、`hw-button`、`hw-wires`、`hw-mega`、`hw-finale`、`hw-morse` | Arduino ④–⑨ | 預計 |
+| `feature/hw-button` | Arduino ⑤ 按鈕（常閉大按鈕＋RGB 燈條、TAP／HOLD 判題） | 已合併（PR #26） |
+| `feature/hw-sync`、`hw-wires`、`hw-mega`、`hw-finale`、`hw-morse` | Arduino ④、⑥–⑨ | 預計 |
 | `feature/hw-enclosure` | 零件表、供電、接線表、炸彈盒 | 進行中（PR #9、#13、#16、#19 已合併） |
 | `feature/rpi-server-base` | 樹莓派 ① 伺服器骨架、握手、假 Arduino／假 Unity | 已合併（PR #10） |
 | `feature/rpi-game-loop` | 樹莓派 ② 倒數、`STATE`、失誤、`GAME_OVER` | 已合併（PR #11） |
 | `feature/rpi-protocol-v0.4` | 樹莓派改成協定 v0.4 | 已合併（PR #22） |
-| `feature/rpi-map-platform` | 樹莓派 ③ 隨機地圖（mapgen）、`MAP`／`POS`、平台移動 | PR #23 |
-| `feature/rpi-sync`、`rpi-stages`、`rpi-deploy` | 樹莓派 ④–⑥ | 預計 |
+| `feature/rpi-map-platform` | 樹莓派 ③ 隨機地圖（mapgen）、`MAP`／`POS`、平台移動 | 已合併（PR #23） |
+| `feature/rpi-puzzles` | 樹莓派出題（`CFG,SERIAL`／`BUTTON`／`SYNC`／`WIRES`）、進 `SYNC` 的條件 | 已合併（PR #25） |
+| `feature/rpi-sync` | 樹莓派 ④ 同步鎖：`POT`／`LEVER` 轉送與判定 | 已合併（PR #27） |
+| `feature/rpi-stages`、`rpi-deploy` | 樹莓派 ⑤ 拔線、結尾、勝利，⑥ 開機自動啟動 | 預計 |
 | `feature/rpi-kws` | MAX78000 語音控制平台（選做） | 預計 |
 | `feature/unity-setup` | Unity 專案建立、接收 `STATE` 同步倒數 | PR #20 |
 | `feature/vr-…` | VR 端各功能 | TODO（VR 負責人補上） |
