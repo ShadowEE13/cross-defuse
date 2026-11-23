@@ -844,6 +844,186 @@ static void test_strike_leds_lost() {
   CHECK(allOn && allOff);
 }
 
+#if ENABLE_BUTTON
+// ---------------- ⑤ 按鈕模組 ----------------
+// 大按鈕的腳位電位：常閉（BIG_BUTTON_NC 1）放著 LOW、按下 HIGH；常開相反
+static void bigButton(bool down) {
+  bool high = BIG_BUTTON_NC ? down : !down;
+  mock::pin_value[PIN_BIG_BUTTON] = high ? HIGH : LOW;
+}
+
+// 燈條現在亮什麼顏色：'-' 不亮、'R' 'B' 'Y' 'W'，其他組合 '?'
+static char rgbColor() {
+  auto on = [](uint8_t p) { return (mock::pin_value[p] == HIGH) != (RGB_COMMON_ANODE != 0); };
+  bool r = on(PIN_RGB_R), g = on(PIN_RGB_G), b = on(PIN_RGB_B);
+  if (!r && !g && !b) return '-';
+  if (r && !g && !b) return 'R';
+  if (!r && !g && b) return 'B';
+  if (r && g && !b) return 'Y';
+  if (r && g && b) return 'W';
+  return '?';
+}
+
+// 按住 ms 毫秒再放開；回傳按住途中（一半時）燈條的顏色
+static char holdButton(uint32_t ms) {
+  bigButton(true);
+  runUntil(millis() + ms / 2);
+  char c = rgbColor();
+  runUntil(millis() + ms - ms / 2);
+  bigButton(false);
+  runUntil(millis() + 50);
+  return c;
+}
+
+static void newRound(const char *cfgButton) {
+  sendAt(millis() + 5, "MODULES,13");
+  sendAt(millis() + 5, "CFG,SERIAL,4827");
+  sendAt(millis() + 5, cfgButton);
+  sendAt(millis() + 5, "GAME_START,300");
+  runUntil(millis() + 50);
+  Serial.out.clear();
+}
+
+static void test_debounce_invert() {
+  DebouncedInput b;
+  mock::now_ms = 0;
+  b.begin(40, DEBOUNCE_MS, true);   // 常閉：begin 時 pinMode(INPUT_PULLUP) 讓腳位是 HIGH＝線斷了／按著
+  CHECK(b.isLow());
+  b.feedRaw(LOW, 100);              // 常閉接點接通（放著）
+  b.feedRaw(LOW, 125);
+  CHECK(b.rose() && !b.isLow());
+  b.feedRaw(HIGH, 300);             // 按下：接點打開，腳位被拉高
+  b.feedRaw(HIGH, 325);
+  CHECK(b.fell() && b.isLow() && b.lowSince() == 325);
+}
+
+static void test_button() {
+  boot();
+  bigButton(false);                 // 常閉按鈕放著＝腳位 LOW（mock 的 pinMode 會先拉成 HIGH）
+  runUntil(100);
+  CHECK(rgbColor() == '-');
+
+  // IDLE：按了沒反應、燈不亮
+  Serial.out.clear();
+  CHECK(holdButton(300) == '-');
+  CHECK(Serial.out.empty());
+
+  // 沒收過 CFG,BUTTON：EXPLORE 也不算
+  sendAt(millis() + 5, "MODULES,13");
+  sendAt(millis() + 5, "GAME_START,300");
+  runUntil(millis() + 50);
+  Serial.out.clear();
+  CHECK(holdButton(300) == '-' && Serial.out.empty());
+
+  // TAP：1 秒內放開 → SOLVED；燈條按住時亮 CFG 的顏色
+  newRound("CFG,BUTTON,TAP,B,4");
+  CHECK(holdButton(300) == 'B');
+  CHECK(count(Serial.out, "SOLVED,") == 1 && count(Serial.out, ",BUTTON") == 1);
+  CHECK(rgbColor() == '-');
+  // 解除後自己鎖住（不等 STATE 的 solved_mask）：再按不亮、不送
+  Serial.out.clear();
+  CHECK(holdButton(300) == '-' && Serial.out.empty());
+
+  // 新的一局：鎖解開；TAP 按太久 → FAIL；失誤後可以再試
+  newRound("CFG,BUTTON,TAP,Y,5");
+  CHECK(holdButton(1500) == 'Y');
+  CHECK(Serial.out.find("FAIL,") == 0 && count(Serial.out, ",BUTTON") == 1);
+  Serial.out.clear();
+  holdButton(200);
+  CHECK(Serial.out.find("SOLVED,") == 0);
+
+  // HOLD：太快放開 → FAIL
+  newRound("CFG,BUTTON,HOLD,R,1");
+  CHECK(holdButton(300) == 'R');
+  CHECK(Serial.out.find("FAIL,") == 0);
+  // 按住超過 1 秒，放開時倒數沒有 1（04:59 → 04:58）→ FAIL
+  sendAt(millis() + 5, "STATE,299,1,0,EXPLORE,3,7");
+  Serial.out.clear();
+  holdButton(1500);
+  CHECK(mock::tm_text.find('1') == std::string::npos);
+  CHECK(Serial.out.find("FAIL,") == 0);
+  // 放開時倒數有 1（04:12 → 04:11）→ SOLVED
+  sendAt(millis() + 5, "STATE,252,2,0,EXPLORE,3,7");
+  Serial.out.clear();
+  CHECK(holdButton(1200) == 'R');
+  CHECK(mock::tm_text == "04:11");
+  CHECK(Serial.out.find("SOLVED,") == 0);
+
+  // 開局時就按著（或常閉的線斷了，一直讀成按著）：不送、燈不亮；放開後下一次才算
+  bigButton(true);
+  runUntil(millis() + 100);
+  newRound("CFG,BUTTON,TAP,W,3");
+  runUntil(millis() + 1500);
+  CHECK(rgbColor() == '-');
+  bigButton(false);
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+  CHECK(holdButton(200) == 'W' && Serial.out.find("SOLVED,") == 0);
+
+  // 按住時換階段：這一下作廢，燈熄
+  newRound("CFG,BUTTON,TAP,W,3");
+  bigButton(true);
+  runUntil(millis() + 100);
+  CHECK(rgbColor() == 'W');
+  sendAt(millis() + 5, "STAGE,SYNC");
+  runUntil(millis() + 20);
+  CHECK(rgbColor() == '-');
+  bigButton(false);
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+
+  // 按住時失效又恢復（SYNC → EXPLORE）：那一下還是作廢，放開不送
+  newRound("CFG,BUTTON,TAP,W,3");
+  bigButton(true);
+  runUntil(millis() + 100);
+  sendAt(millis() + 5, "STAGE,SYNC");
+  sendAt(millis() + 20, "STAGE,EXPLORE");
+  runUntil(millis() + 50);
+  CHECK(rgbColor() == '-');
+  bigButton(false);
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+  CHECK(holdButton(200) == 'W' && Serial.out.find("SOLVED,") == 0);
+
+  // 按住時 RESET（STAGE,IDLE）：一樣作廢
+  newRound("CFG,BUTTON,HOLD,B,4");
+  bigButton(true);
+  runUntil(millis() + 1200);
+  sendAt(millis() + 5, "STAGE,IDLE");
+  runUntil(millis() + 20);
+  CHECK(rgbColor() == '-');
+  bigButton(false);
+  runUntil(millis() + 50);
+  CHECK(Serial.out.empty());
+
+  // Arduino 重開後依 STATE 的 solved_mask 鎖回去
+  newRound("CFG,BUTTON,TAP,R,1");
+  sendAt(millis() + 5, "STATE,280,0,1,EXPLORE,3,7");
+  Serial.out.clear();
+  CHECK(holdButton(200) == '-' && Serial.out.empty());
+
+  // MODULES 沒有啟用 BUTTON：不算
+  sendAt(millis() + 5, "MODULES,12");
+  sendAt(millis() + 5, "CFG,BUTTON,TAP,R,1");
+  sendAt(millis() + 5, "GAME_START,300");
+  runUntil(millis() + 50);
+  Serial.out.clear();
+  CHECK(holdButton(200) == '-' && Serial.out.empty());
+
+  // DUMP 印出按鈕狀態（查線用）
+  bigButton(false);
+  runUntil(millis() + 50);
+  std::string d = send("DUMP");
+  CHECK(d.find(",btn=0,btnpin=" + std::to_string(BIG_BUTTON_NC ? 0 : 1) + ",") != std::string::npos);
+  bigButton(true);
+  runUntil(millis() + 50);
+  d = send("DUMP");
+  CHECK(d.find(",btn=1,btnpin=" + std::to_string(BIG_BUTTON_NC ? 1 : 0) + ",") != std::string::npos);
+  bigButton(false);
+  runUntil(millis() + 50);
+}
+#endif  // ENABLE_BUTTON
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -865,6 +1045,10 @@ int main() {
   test_matrix_module();
   test_dpad();
   test_reset_to_idle();
+#if ENABLE_BUTTON
+  test_debounce_invert();
+  test_button();
+#endif
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;
 }

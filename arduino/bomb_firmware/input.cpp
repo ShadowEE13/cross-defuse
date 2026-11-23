@@ -1,11 +1,13 @@
 #include "input.h"
 
 // ---------------- DebouncedInput ----------------
-void DebouncedInput::begin(uint8_t pin, uint16_t debounceMs) {
+void DebouncedInput::begin(uint8_t pin, uint16_t debounceMs, bool invert) {
   pin_ = pin;
   debounceMs_ = debounceMs;
+  invert_ = invert;
   pinMode(pin_, INPUT_PULLUP);
-  lastRaw_ = stable_ = digitalRead(pin_);
+  uint8_t raw = digitalRead(pin_);
+  lastRaw_ = stable_ = invert_ ? (raw == LOW ? HIGH : LOW) : raw;
   changedAt_ = millis();
   lowSince_ = changedAt_;
 }
@@ -17,6 +19,7 @@ void DebouncedInput::update(uint32_t now) {
 
 void DebouncedInput::feedRaw(uint8_t raw, uint32_t now) {
   fell_ = rose_ = false;
+  if (invert_) raw = (raw == LOW) ? HIGH : LOW;
   if (raw != lastRaw_) {
     lastRaw_ = raw;
     changedAt_ = now;   // 讀值還在跳，重新計時

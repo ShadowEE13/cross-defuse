@@ -7,20 +7,23 @@
 #include "config.h"
 
 // 接 INPUT_PULLUP 的按鈕或拔線：按下（或線插著接地）＝ LOW。
+// invert＝true：讀值先反過來再判斷（常閉按鈕：放著＝LOW、按下＝HIGH → 反過來後「按下」一樣是 LOW），
+// 所以 isLow()／fell()／rose() 對常開、常閉按鈕的意思都一樣：按著／剛按下／剛放開。
 class DebouncedInput {
  public:
-  void begin(uint8_t pin, uint16_t debounceMs = DEBOUNCE_MS);
+  void begin(uint8_t pin, uint16_t debounceMs = DEBOUNCE_MS, bool invert = false);
   void update(uint32_t now);
   bool isLow() const { return stable_ == LOW; }      // 按鈕：按著；拔線：線還插著
   bool fell() const { return fell_; }                // 這一輪剛變成 LOW（按下）
   bool rose() const { return rose_; }                // 這一輪剛變成 HIGH（放開／線被拔掉）
   uint32_t lowSince() const { return lowSince_; }    // 變成 LOW 的時間（算按住多久）
 
-  // 測試用：直接給原始讀值，不呼叫 digitalRead
+  // 測試用：直接給原始讀值（腳位的電位，invert 時會反過來），不呼叫 digitalRead
   void feedRaw(uint8_t raw, uint32_t now);
 
  private:
   uint8_t pin_ = 0xFF;
+  bool invert_ = false;
   uint16_t debounceMs_ = DEBOUNCE_MS;
   uint8_t lastRaw_ = HIGH;
   uint8_t stable_ = HIGH;

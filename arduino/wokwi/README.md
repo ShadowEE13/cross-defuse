@@ -39,3 +39,4 @@ Mega 到手之前，可以先在 [Wokwi](https://wokwi.com) 模擬器上用 Mega
 - 模擬器裡所有元件都從 Mega 的 5V 供電；**實體接線時兩顆伺服馬達和點矩陣要接行動電源的 5V**（見 `hardware/README.md`）。
 - RGB LED、摩斯 LED、失誤燈在模擬器裡沒有串電阻，實體接線每顆 LED（RGB 每個顏色）要串 220 Ω。
 - 蜂鳴器在模擬器裡用 `tone()` 會有聲音，記得把電腦音量調小。
+- 模擬器的大按鈕是常開按鈕，實體是常閉：在 Wokwi 上模擬時把 `config.h` 的 `BIG_BUTTON_NC` 改成 0（實體燒錄前改回 1）。
