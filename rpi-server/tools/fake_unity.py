@@ -10,8 +10,11 @@
     start／reset    START,<自動編號>（開局）／RESET,<自動編號>（回 IDLE），跟 Unity 一樣（PROTOCOL 4.8）
     fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail TRAP
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved UNLOCK
+    lever <0–100>   LEVER,<值>（VR 拉桿），例如 lever 67
+    aim             拉桿對準這局的拉桿目標（從收到的 CFG,SYNC 算）
     其他任何文字    原封不動送出，例如 LEVER,30
     q               結束
+- SYNC 時伺服器每 200 ms 會重送 POT，只在數值改變時印（加 --show-state 全印）
 - 自動編號照 Unity 的做法，從啟動時的 Unix 毫秒開始（PROTOCOL 4.4）：重開這支程式後
   編號一定比之前大，伺服器才不會把新的 START 當成上一局的。
 
@@ -31,7 +34,7 @@ import sys
 import threading
 import time
 
-from keys import Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
+from keys import Keys, MapView, StateFilter, SyncTargets  # 同一個資料夾的 tools/keys.py
 
 
 def main() -> None:
@@ -51,7 +54,9 @@ def main() -> None:
     sock.bind(("0.0.0.0", 0 if args.remote else args.listen_port))
     server = (args.host, args.server_port)
     # seq 跟 Unity 一樣從現在的 Unix 毫秒開始；遙控器模式的 start／reset 改送 DEBUG,…
-    keys = Keys({"h": "HELLO"}, seq_start=int(time.time() * 1000), unity_start=not args.remote)
+    targets = SyncTargets()
+    keys = Keys({"h": "HELLO"}, seq_start=int(time.time() * 1000), unity_start=not args.remote,
+                dynamic={"aim": lambda: targets.aim("LEVER")})  # aim：拉桿對準這局的拉桿目標
     states = StateFilter(args.show_state)
     view = MapView()
 
@@ -69,6 +74,7 @@ def main() -> None:
             except OSError:
                 return
             for line in data.decode("ascii", errors="replace").splitlines():
+                targets.feed(line)
                 if states.should_print(line):
                     print(f"  <- {line}")
                 picture = view.feed(line)  # 收到 POS 時畫出地圖（@＝平台）
@@ -88,7 +94,9 @@ def main() -> None:
         if text == "q":
             break
         if text:
-            send(keys.translate(text))
+            line = keys.translate(text)
+            if line is not None:
+                send(line)
     sock.close()
 
 

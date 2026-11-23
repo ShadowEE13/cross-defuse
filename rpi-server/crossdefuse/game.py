@@ -12,8 +12,9 @@
   ② 倒數、STATE、STRIKE、seq 去重與 ACK、GAME_OVER、HELLO 後補送
   v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除
   ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台
-  ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件（這一版）
-  ④ 同步鎖（POT／LEVER、判定 → DEFUSE）   ⑤ 拔線、結尾（features.finale）、勝利
+  ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件
+  ④ 同步鎖：POT／LEVER 轉送與重送、對準維持 1.5 秒 → STAGE,DEFUSE（這一版）
+  ⑤ 拔線、結尾（features.finale）、勝利
 
 協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
 """
@@ -85,6 +86,8 @@ class GameConfig:
     trap_cooldown_ms: int = 2000           # trap.cooldown_ms：FAIL,TRAP 算失誤後多久內不再算（4.5）
     move_time_ms: int = 1000               # game.move_time_ms：平台移一格要多久，這段時間內忽略新的方向（4.5）
     platform_input: str = "buttons"        # features.platform_input：buttons（DIR）或 voice（KW，選做）
+    sync_tolerance_steps: float = 0.5      # sync.tolerance_steps：同步鎖目標 ± 幾格（刻度 0–9）算對準（4.6）
+    sync_hold_ms: int = 1500               # sync.hold_ms：兩邊要一起對準維持多久（4.6）
     seed: int | None = None                # --seed：固定地圖的亂數種子（同一個種子、同樣的開局順序＝同樣的地圖）
     debug: bool = False                    # --debug：接受 DEBUG,START／DEBUG,RESET（不在協定裡）
 
@@ -98,6 +101,7 @@ class GameConfig:
         g = cfg.get("game") or {}
         f = cfg.get("features") or {}
         t = cfg.get("trap") or {}
+        sy = cfg.get("sync") or {}
         return cls(
             time_limit_sec=int(g.get("time_limit_sec", 300)),
             max_strikes=int(g.get("max_strikes", 3)),
@@ -108,6 +112,8 @@ class GameConfig:
             trap_cooldown_ms=int(t.get("cooldown_ms", 2000)),
             move_time_ms=int(g.get("move_time_ms", 1000)),
             platform_input=str(f.get("platform_input", "buttons")),
+            sync_tolerance_steps=float(sy.get("tolerance_steps", 0.5)),
+            sync_hold_ms=int(sy.get("hold_ms", 1500)),
             seed=seed,
             debug=debug,
         )
@@ -186,14 +192,20 @@ class Game:
         self.result: tuple[str, str] | None = None  # (WIN／LOSE, 原因)
         # 上一次算失誤的 FAIL,TRAP 是什麼時候（PROTOCOL 4.5 的冷卻）；新的一局、RESET 歸零
         self.last_trap_strike: float | None = None
+        # 同步鎖（PROTOCOL 4.6）：VR 拉桿最後收到的值（判定用；Arduino 重開不影響，所以不放在
+        # _clear_sync_cache 裡），以及兩邊從什麼時候開始一起對準（沒對準是 None）
+        self.latest_lever: int | None = None
+        self.sync_hold_since: float | None = None
         # 開局資料（POS 以外）：開局時送出，遊戲中收到 HELLO 時照原樣補送（PROTOCOL 4.1、4.2）。
         # POS 不放這裡：補送時要送平台「現在」的位置，見 _setup_out()
         self.setup_lines: list[str] = []
 
     def _clear_sync_cache(self) -> None:
-        """清掉 LEVER／POT 的快取（PROTOCOL 4.6）。"""
+        """清掉 LEVER／POT 的快取（PROTOCOL 4.6）：收到 Arduino 的 HELLO、開新局、RESET 時。
+        旋鈕的值沒了，對準計時也要重來。"""
         self.last_lever_sent = None
         self.latest_pot = None
+        self.sync_hold_since = None
 
     @property
     def remaining_sec(self) -> int:
@@ -253,8 +265,12 @@ class Game:
             log.debug("（選做，還沒實作）%s：%s", source, msg)
             return out
 
-        # POT、LEVER……④ 才做；PROTOCOL 3.1「不在目前階段的輸入一律忽略」
-        log.debug("（還沒實作／這個階段忽略）%s：%s", source, msg)
+        if cmd == "POT":
+            return out + self._on_pot(source, msg, now)
+        if cmd == "LEVER":
+            return out + self._on_lever(source, msg, now)
+
+        log.debug("（不認得／這個階段忽略）%s：%s", source, msg)
         return out
 
     def tick(self, now: float) -> list[Outbound]:
@@ -263,6 +279,8 @@ class Game:
 
         # 平台移動結束時抵達 E、模組也都解完 → 進 SYNC（PROTOCOL 3.1）
         out += self._check_sync(now)
+        # 同步鎖：兩邊對準維持夠久 → DEFUSE（PROTOCOL 4.6）
+        out += self._check_sync_lock(now)
 
         # PROTOCOL 4.3：握手後就一直廣播，IDLE、OVER 也照送
         for dest, ready, interval in (
@@ -272,6 +290,10 @@ class Game:
             if ready and now >= self._next_state[dest]:
                 out.append(Outbound(dest, self.state_line()))
                 self._next_state[dest] = now + interval / 1000.0
+                # PROTOCOL 4.3、4.6：SYNC 時每次送 STATE 給 PC，後面接著重送最新的 POT
+                # （UDP 會掉包；旋鈕停住時 Arduino 不再送，靠這裡在 200 ms 內補上）
+                if dest == PC and self.stage == SYNC and self.latest_pot is not None:
+                    out.append(Outbound(PC, format_msg("POT", self.latest_pot)))
         return out
 
     def _advance(self, now: float) -> list[Outbound]:
@@ -406,8 +428,83 @@ class Game:
             return []
         self.stage = SYNC
         log.info("模組都解除、平台停在出口 %s：進入 SYNC（剩 %d 秒）", self.pos, self.remaining_sec)
+        self.sync_hold_since = None
         line = format_msg("STAGE", SYNC)
-        # TODO(④)：同步鎖（POT／LEVER 轉送、判定 → STAGE,DEFUSE）
+        return [Outbound(PC, line), Outbound(ARDUINO, line)]
+
+    # --- 同步鎖（PROTOCOL 4.6） ---
+
+    @staticmethod
+    def _value_arg(msg: Message) -> int:
+        """POT／LEVER 的值：1 個參數、0–100 的整數。"""
+        if len(msg.args) != 1 or not (msg.args[0].isascii() and msg.args[0].isdigit()):
+            raise ProtocolError(f"{msg.cmd} 要 1 個參數：0–100 的整數")
+        v = int(msg.args[0])
+        if v > 100:
+            raise ProtocolError(f"{msg.cmd} 的值要在 0–100：{v}")
+        return v
+
+    def _on_pot(self, source: str, msg: Message, now: float) -> list[Outbound]:
+        """POT（Arduino 的同步鎖旋鈕）：只在 SYNC；收到就立刻轉給 PC，記成「最新的 POT」。"""
+        v = self._value_arg(msg)
+        if source != ARDUINO:
+            log.warning("POT 只收 Arduino 送的，%s 送的 %s 忽略", source, msg)
+            return []
+        if self.stage != SYNC:
+            log.debug("POT 不在 SYNC（現在 %s），忽略", self.stage)
+            return []
+        self.latest_pot = v
+        return [Outbound(PC, format_msg("POT", v))] + self._check_sync_lock(now)
+
+    def _on_lever(self, source: str, msg: Message, now: float) -> list[Outbound]:
+        """LEVER（VR 拉桿）：只在 SYNC；跟上次轉送給 Arduino 的值不同（或還沒轉送過）才轉送。
+        Unity 沒變化時每 200 ms 重送一次，Serial 不會掉包，所以不用每次都轉。"""
+        v = self._value_arg(msg)
+        if source != PC:
+            log.warning("LEVER 只收 PC 送的，%s 送的 %s 忽略", source, msg)
+            return []
+        if self.stage != SYNC:
+            log.debug("LEVER 不在 SYNC（現在 %s），忽略", self.stage)
+            return []
+        self.latest_lever = v
+        out: list[Outbound] = []
+        if v != self.last_lever_sent:
+            out.append(Outbound(ARDUINO, format_msg("LEVER", v)))
+            self.last_lever_sent = v
+        return out + self._check_sync_lock(now)
+
+    def _on_target(self, value: int | None, target: int) -> bool:
+        """0–100 的值換成刻度（× 9 / 100），在目標 ± tolerance_steps 格以內就算對準。
+        用整數比較：|9v − 100t| ≤ 100 × 容許格數（預設 0.5 格＝±50，約 ±5.6）。"""
+        if value is None:
+            return False
+        return abs(value * 9 - target * 100) <= self.cfg.sync_tolerance_steps * 100 + 1e-9
+
+    def _check_sync_lock(self, now: float) -> list[Outbound]:
+        """兩邊都對準、而且一起維持 sync.hold_ms → SYNC 記入 solved_mask、STAGE,DEFUSE（4.6）。
+        任一邊離開範圍（或旋鈕的值被清掉）計時就重來。沒對準不算失誤。"""
+        if self.stage != SYNC or self.puzzle is None:
+            return []
+        on = (self._on_target(self.latest_pot, self.puzzle.sync_knob)
+              and self._on_target(self.latest_lever, self.puzzle.sync_lever))
+        if not on:
+            if self.sync_hold_since is not None:
+                log.info("同步鎖離開範圍（旋鈕 %s、拉桿 %s），計時重來", self.latest_pot, self.latest_lever)
+            self.sync_hold_since = None
+            return []
+        if self.sync_hold_since is None:
+            self.sync_hold_since = now
+            log.info("同步鎖兩邊都對準（旋鈕 %s → 目標 %d、拉桿 %s → 目標 %d），開始計時",
+                     self.latest_pot, self.puzzle.sync_knob,
+                     self.latest_lever, self.puzzle.sync_lever)
+        if now - self.sync_hold_since < self.cfg.sync_hold_ms / 1000.0 - 1e-9:
+            return []
+        self.solved_mask |= 1 << MODULE_BITS["SYNC"]
+        self.stage = DEFUSE
+        log.info("同步鎖解開（solved_mask=%d）：進入 DEFUSE（剩 %d 秒）", self.solved_mask,
+                 self.remaining_sec)
+        # TODO(⑤)：DEFUSE 時收 SOLVED／FAIL,WIRES
+        line = format_msg("STAGE", DEFUSE)
         return [Outbound(PC, line), Outbound(ARDUINO, line)]
 
     def _strike(self, why: str, now: float) -> list[Outbound]:

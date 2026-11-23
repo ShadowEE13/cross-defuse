@@ -1,9 +1,11 @@
 """game.py 的單元測試：只有邏輯，時間用假的，不需要網路或硬體。"""
 
+import dataclasses
+
 import pytest
 
-from crossdefuse.game import (ARDUINO, EXPLORE, IDLE, OVER, PC, SYNC, Game, GameConfig, Outbound,
-                              SeqTracker)
+from crossdefuse.game import (ARDUINO, DEFUSE, EXPLORE, IDLE, OVER, PC, SYNC, Game, GameConfig,
+                              Outbound, SeqTracker)
 from crossdefuse.protocol import ProtocolError, parse_line
 
 
@@ -738,3 +740,160 @@ def test_hello_in_sync_resends_stage_sync_and_reset_goes_idle():
     assert "STAGE,SYNC" in out and any(line.startswith("CFG,SYNC,") for line in out)
     g.handle(PC, msg("RESET,1001"), 4.0)
     assert g.stage == IDLE and g.puzzle is None
+
+
+# --- ④ 同步鎖（PROTOCOL 4.6）---------------------------------------------------------
+
+def in_sync(knob=3, lever=6, cfg=None):
+    """已經進入 SYNC 的一局（t = 2.0），同步鎖目標換成旋鈕 knob、拉桿 lever。"""
+    g = near_exit(cfg or GameConfig(morse=False))
+    g.puzzle = dataclasses.replace(g.puzzle, sync_knob=knob, sync_lever=lever)
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)
+    g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    g.tick(2.0)
+    assert g.stage == SYNC
+    return g
+
+
+# 目標刻度 → 0–100：3 → 33.3、6 → 66.7（PROTOCOL 4.6 的換算）
+POT_ON, LEVER_ON = "POT,33", "LEVER,67"
+
+
+def test_pot_is_forwarded_to_pc_right_away():
+    g = in_sync()
+    assert lines(g.handle(ARDUINO, msg("POT,40"), 3.0)) == [(PC, "POT,40")]
+    assert g.latest_pot == 40
+
+
+def ticks(g, start, end, step=0.02):
+    """每 20 ms tick 一次（跟主迴圈一樣），回傳全部輸出。"""
+    out, t = [], start
+    while t < end - 1e-9:
+        out += g.tick(t)
+        t += step
+    return out
+
+
+def test_latest_pot_is_resent_after_every_state_to_pc():
+    g = in_sync()
+    assert not any(o.line.startswith("POT") for o in ticks(g, 2.0, 2.5))  # 還沒收過 POT：不送
+    g.handle(ARDUINO, msg("POT,40"), 2.5)
+    out = ticks(g, 2.5, 3.5)
+    pc = lines(out, PC)
+    states = [i for i, line in enumerate(pc) if line.startswith("STATE")]
+    assert len(states) == 5                                            # 1 秒 5 次（每 200 ms）
+    assert all(pc[i + 1] == "POT,40" for i in states)                  # 每次 STATE 後面都接 POT
+    assert pc.count("POT,40") == 5
+    assert not any(line.startswith("POT") for line in lines(out, ARDUINO))  # 不重送給 Arduino
+
+
+def test_lever_is_forwarded_to_arduino_only_when_it_changes():
+    g = in_sync()
+    assert lines(g.handle(PC, msg("LEVER,30"), 3.0)) == [(ARDUINO, "LEVER,30")]
+    assert g.handle(PC, msg("LEVER,30"), 3.2) == []                    # Unity 每 200 ms 的重送
+    assert lines(g.handle(PC, msg("LEVER,31"), 3.4)) == [(ARDUINO, "LEVER,31")]
+    g.handle(ARDUINO, msg("HELLO"), 3.5)                               # Arduino 重開機
+    assert lines(g.handle(PC, msg("LEVER,31"), 3.6)) == [(ARDUINO, "LEVER,31")]  # 一定再轉一次
+
+
+def test_pot_lever_ignored_outside_sync_and_from_wrong_side():
+    g = with_map(started())                                            # EXPLORE
+    assert g.handle(ARDUINO, msg("POT,50"), 1.0) == []
+    assert g.handle(PC, msg("LEVER,50"), 1.0) == []
+    assert g.latest_pot is None and g.latest_lever is None
+    g = in_sync()
+    assert g.handle(PC, msg("POT,50"), 3.0) == []                      # POT 只收 Arduino
+    assert g.handle(ARDUINO, msg("LEVER,50"), 3.0) == []               # LEVER 只收 PC
+    assert g.latest_pot is None and g.latest_lever is None
+
+
+@pytest.mark.parametrize("bad", ["POT", "POT,101", "POT,-1", "POT,5,6", "LEVER,abc", "LEVER,1_0",
+                                 "LEVER,+5"])
+def test_bad_pot_lever_is_protocol_error(bad):
+    g = in_sync()
+    with pytest.raises(ProtocolError):
+        g.handle(ARDUINO if bad.startswith("POT") else PC, msg(bad), 3.0)
+
+
+def test_both_on_target_for_1_5_seconds_opens_the_lock():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)                                   # 兩邊都對準：開始計時
+    assert g.sync_hold_since == 3.0
+    assert not any(o.line.startswith("STAGE") for o in g.tick(4.4))
+    out = lines(g.tick(4.5))                                           # 維持滿 1.5 秒
+    assert (PC, "STAGE,DEFUSE") in out and (ARDUINO, "STAGE,DEFUSE") in out
+    assert g.stage == DEFUSE and g.solved_mask == 1 | 4                # BUTTON＋SYNC
+    assert any(line.startswith("STATE,") and ",0,5,DEFUSE,3,0" in line
+               for line in lines(ticks(g, 4.5, 5.0), PC))
+
+
+def test_leaving_the_range_restarts_the_timer():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)
+    g.handle(ARDUINO, msg("POT,50"), 4.0)                              # 旋鈕跑掉
+    assert g.sync_hold_since is None
+    g.handle(ARDUINO, msg(POT_ON), 4.2)                                # 再對回來：從 4.2 重算
+    g.tick(5.6)
+    assert g.stage == SYNC
+    g.tick(5.7)
+    assert g.stage == DEFUSE
+
+
+def test_only_one_side_on_target_never_opens():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg("LEVER,20"), 3.0)
+    g.tick(20.0)
+    assert g.stage == SYNC and g.sync_hold_since is None
+
+
+def test_tolerance_is_half_a_step_each_way():
+    g = in_sync(knob=3, lever=6)
+    # 刻度 6 的 ±0.5 格＝5.5–6.5 → 0–100 的 61.1–72.2
+    assert [g._on_target(v, 6) for v in (61, 62, 72, 73)] == [False, True, True, False]
+    assert [g._on_target(v, 3) for v in (27, 28, 38, 39)] == [False, True, True, False]
+    assert g._on_target(None, 6) is False
+
+
+def test_sync_settings_from_config():
+    c = GameConfig.from_config({"sync": {"tolerance_steps": 1.0, "hold_ms": 500}})
+    assert (c.sync_tolerance_steps, c.sync_hold_ms) == (1.0, 500)
+    assert (GameConfig().sync_tolerance_steps, GameConfig().sync_hold_ms) == (0.5, 1500)
+    g = in_sync(cfg=GameConfig(morse=False, sync_tolerance_steps=1.0, sync_hold_ms=500))
+    g.handle(ARDUINO, msg("POT,23"), 3.0)                              # 2.07：目標 3 的 ±1 格內
+    g.handle(PC, msg("LEVER,56"), 3.0)                                 # 5.04：目標 6 的 ±1 格內
+    g.tick(3.5)
+    assert g.stage == DEFUSE
+
+
+def test_arduino_reboot_in_sync_clears_pot_and_restarts_timer():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)
+    g.handle(ARDUINO, msg("HELLO"), 4.0)                               # 旋鈕的值不知道了
+    assert g.latest_pot is None and g.sync_hold_since is None and g.latest_lever == 67
+    assert not any(o.line.startswith("POT") for o in g.tick(4.2))      # 沒有 POT 可重送
+    g.handle(ARDUINO, msg(POT_ON), 4.5)                                # Arduino 回到 SYNC 送目前值
+    g.tick(6.0)
+    assert g.stage == DEFUSE
+
+
+def test_after_defuse_pot_lever_are_ignored_and_pot_not_resent():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)
+    g.tick(4.5)
+    assert g.stage == DEFUSE
+    assert g.handle(ARDUINO, msg("POT,10"), 5.0) == [] and g.handle(PC, msg("LEVER,10"), 5.0) == []
+    assert not any(o.line.startswith("POT") for o in g.tick(5.0) + g.tick(5.2))
+
+
+def test_reset_in_sync_clears_lock_state():
+    g = in_sync()
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)
+    g.handle(PC, msg("RESET,1001"), 3.5)
+    assert g.stage == IDLE and g.latest_pot is None and g.latest_lever is None
+    assert g.sync_hold_since is None and g.last_lever_sent is None

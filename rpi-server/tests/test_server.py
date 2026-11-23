@@ -334,3 +334,63 @@ def test_debug_start_ignored_without_flag(running):
     pc_send(b"DEBUG,START\n")
     time.sleep(0.3)
     assert srv.game.stage == "IDLE"
+
+
+def test_sync_lock_over_sockets():
+    """④ 同步鎖從頭到尾：走到 E、解完按鈕和摩斯 → SYNC → POT 轉給 PC 並每 200 ms 重送、
+    LEVER 轉給 Arduino（同值只轉一次）→ 兩邊對準 1.5 秒 → 兩端都收到 STAGE,DEFUSE。"""
+    srv, th, ard, pc_send, pc_recv, close = start_server(game={"move_time_ms": 50}, seed=3)
+    rng = random.Random(3)
+    m = mapgen.generate(rng, n_clues=2)
+    p = puzzles.generate(rng)
+    pot, lever = round(p.sync_knob * 100 / 9), round(p.sync_lever * 100 / 9)
+    try:
+        wait_arduino_settled(srv, ard)
+        pc_send(b"HELLO\n")
+        assert pc_recv() == b"ACK,HELLO\n"
+        pc_send(b"START,1795680000123\n")
+        recv_until(pc_recv, b"GAME_START,")
+        assert ard.wait_line("CFG,SYNC,") == f"CFG,SYNC,{p.sync_knob},{p.sync_lever}"
+        assert ard.wait_line("POS,") == "POS,%d,%d" % m.start  # 開局資料裡的起點
+
+        # 還在 EXPLORE：POT／LEVER 一律忽略
+        ard.send_raw(f"POT,{pot}\r\n".encode())
+        pc_send(f"LEVER,{lever}\n".encode())
+
+        # 照最短路線走到 E（尖刺球格也能走，v0.4）；每步等移動時間結束
+        path = mapgen.safe_path(m, m.start, m.exit) or [m.start, m.exit]
+        names = {(0, -1): "UP", (0, 1): "DOWN", (-1, 0): "LEFT", (1, 0): "RIGHT"}
+        for (x0, y0), (x1, y1) in zip(path, path[1:]):
+            ard.send_raw(f"DIR,{names[(x1 - x0, y1 - y0)]}\r\n".encode())
+            assert ard.wait_line("POS,") == f"POS,{x1},{y1}"
+            time.sleep(0.08)
+        ard.send_raw(b"SOLVED,1,BUTTON\r\n")
+        assert ard.wait_line("ACK,1") == "ACK,1"
+        assert srv.game.stage == "EXPLORE"                  # 摩斯還沒解（測試設定 morse 預設開）
+        assert ard.lines.count(f"LEVER,{lever}") == 0
+        ard.send_raw(b"SOLVED,2,MORSE\r\n")
+        assert ard.wait_line("STAGE,SYNC") == "STAGE,SYNC"
+        recv_until(pc_recv, b"STAGE,SYNC", limit=80)
+
+        # POT：立刻轉給 PC，之後每次 STATE 後面都會重送
+        ard.send_raw(f"POT,{pot}\r\n".encode())
+        got = recv_until(pc_recv, b"POT,", keep_state=True)
+        assert got[-1] == f"POT,{pot}\n".encode()
+        nxt = [pc_recv(True) for _ in range(4)]             # STATE、POT、STATE、POT
+        assert nxt.count(f"POT,{pot}\n".encode()) == 2
+        assert srv.game.stage == "SYNC"                      # 只有旋鈕對準：不會解
+
+        # LEVER：轉給 Arduino；Unity 每 200 ms 重送同一個值，Arduino 只收到一次
+        for _ in range(3):
+            pc_send(f"LEVER,{lever}\n".encode())
+            time.sleep(0.05)
+        assert ard.wait_line("LEVER,") == f"LEVER,{lever}"
+
+        # 兩邊都對準 1.5 秒 → DEFUSE
+        assert ard.wait_line("STAGE,DEFUSE", timeout=3.0) == "STAGE,DEFUSE"
+        recv_until(pc_recv, b"STAGE,DEFUSE", limit=80)
+        assert not any(line.startswith("LEVER,") for line in ard.lines)
+        assert any(b",0,7,DEFUSE," in pc_recv(True) for _ in range(20))   # 1＋2＋4
+        assert srv.game.solved_mask == 7 and th.is_alive()
+    finally:
+        close()

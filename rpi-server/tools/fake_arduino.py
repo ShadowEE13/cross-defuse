@@ -14,6 +14,8 @@
                     （正式的 START／RESET 只有 Unity 能送，PROTOCOL 4.8）
     fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail BUTTON（失誤 +1）
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
+    pot <0–100>     POT,<值>（同步鎖旋鈕），例如 pot 33
+    aim             旋鈕對準這局的旋鈕目標（從收到的 CFG,SYNC 算）
     其他任何文字    原封不動送出，例如 POT,50、FAIL,1,BUTTON（手打 seq 可以測重送）
     q               結束
 """
@@ -25,7 +27,7 @@ import socket
 import sys
 import threading
 
-from keys import Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
+from keys import Keys, MapView, StateFilter, SyncTargets  # 同一個資料夾的 tools/keys.py
 
 SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 
@@ -34,6 +36,7 @@ class FakeArduino:
     def __init__(self, port: int, show_state: bool) -> None:
         self.states = StateFilter(show_state)
         self.view = MapView()
+        self.targets = SyncTargets()
         self.conn: socket.socket | None = None
         self.lock = threading.Lock()
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -70,6 +73,7 @@ class FakeArduino:
                 line = raw.decode("ascii", errors="replace").rstrip("\r")
                 if line == "HELLO":
                     self.send("ACK,HELLO")
+                self.targets.feed(line)
                 if not self.states.should_print(line):
                     continue
                 print(f"  <- {line}")
@@ -98,14 +102,16 @@ def main() -> None:
 
     fake = FakeArduino(args.port, args.show_state)
     threading.Thread(target=fake.accept_loop, daemon=True).start()
-    keys = Keys(SHORTCUTS)
+    keys = Keys(SHORTCUTS, dynamic={"aim": lambda: fake.targets.aim("POT")})  # aim：旋鈕對準旋鈕目標
     print("[fake_arduino] w/a/s/d＝方向鈕；" + keys.help)
     for text in sys.stdin:
         text = text.strip()
         if text == "q":
             break
         if text:
-            fake.send(keys.translate(text))
+            line = keys.translate(text)
+            if line is not None:
+                fake.send(line)
     fake.srv.close()
 
 

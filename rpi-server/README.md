@@ -61,12 +61,15 @@ INFO    game   PC 已連上
 | `fail BUTTON` | `FAIL,<自動編號>,BUTTON`（失誤 +1） | 假 Arduino（`BUTTON`、`MORSE`、`WIRES`、`FINAL` 只收 Arduino 送的） |
 | `fail TRAP`、`solved UNLOCK` | `FAIL,<自動編號>,TRAP`……（`fail TRAP` 在 `EXPLORE` 算一次失誤，2 秒內再送不算） | 假 Unity（`TRAP`、`UNLOCK` 只收 PC 送的） |
 | `w` `a` `s` `d` | `DIR,UP`／`LEFT`／`DOWN`／`RIGHT`（開局後在 `EXPLORE` 移動平台，每格要等 `move_time_ms`） | 假 Arduino |
+| `pot 33` | `POT,33`（同步鎖旋鈕，0–100） | 假 Arduino（`POT` 只收 Arduino 送的） |
+| `lever 67` | `LEVER,67`（VR 拉桿，0–100） | 假 Unity（`LEVER` 只收 PC 送的） |
+| `aim` | 對準這局的同步鎖目標：假 Arduino 送旋鈕目標的 `POT`、假 Unity 送拉桿目標的 `LEVER`（目標從收到的 `CFG,SYNC` 算，`目標 × 100 / 9` 四捨五入）。還沒收到 `CFG,SYNC` 時只印提示、不送 | 兩支都可以 |
 | `h` | `HELLO` | 假 Unity |
 | 其他文字 | 原封不動送出，例如 `POT,50`；手打 `FAIL,1,BUTTON` 兩次可以測 seq 重送只回 `ACK` | 兩支都可以 |
 | `q` | 結束 | 兩支都可以 |
 
 - 假 Unity 的自動編號照 Unity 的做法，從啟動時的 Unix 毫秒開始（例如 `START,1795680000123`）；假 Arduino 從 1 開始。
-- `STATE` 只在內容改變時印（倒數時大約每秒一行）；加 `--show-state` 每一行都印。
+- `STATE`、`POT`（`SYNC` 時伺服器每 200 ms 重送給 PC）只在內容改變時印（倒數時大約每秒一行）；加 `--show-state` 每一行都印。
 - 收到 `MAP` 之後，每次收到 `POS` 兩支都會畫出地圖（`@` 平台、`T` 尖刺球、`1`／`2` 線索、`E` 出口），沒有點矩陣也能測平台移動。
 - 兩支都用 UTF-8 送，打中文可以測伺服器收到亂碼時會不會回 `ERR,?…` 並繼續執行。
 
@@ -108,17 +111,28 @@ INFO    game   PC 已連上
 4. TM1637 和 VR 畫面一起從 05:00 往下數；倒數到 0 時兩邊都收到 `GAME_OVER,LOSE,TIME`（PC 連送 3 次）。
 5. Unity 送 `RESET,<seq>`：兩邊收到 `STAGE,IDLE`，回到開局前的畫面。
 
+### ④ 同步鎖測試（兩支假程式）
+
+1. 終端機 1：`python server.py --seed 1`（`--seed` 讓每次的地圖、答案一樣；伺服器 log 會印「這局的答案」，裡面有同步鎖的兩個目標）。
+2. 終端機 2：`python tools/fake_arduino.py`；終端機 3：`python tools/fake_unity.py`。
+3. 假 Unity 打 `start`。兩支都會印出 `CFG,SYNC,<旋鈕目標>,<拉桿目標>` 和地圖。
+4. 假 Arduino 用 `w` `a` `s` `d` 把平台（`@`）走到 `E`，再打 `solved BUTTON`（`features.morse: true` 時還要 `solved MORSE`）→ 兩支都收到 `STAGE,SYNC`。
+5. 假 Arduino 打 `aim`（或 `pot <值>`）→ 假 Unity 收到 `POT,<值>`，之後每 200 ms 重送（畫面上只印一次）。
+6. 假 Unity 打 `aim`（或 `lever <值>`）→ 假 Arduino 收到 `LEVER,<值>`；同一個值再打一次，假 Arduino 不會再收到。
+7. 兩邊都對準後 1.5 秒，兩支都收到 `STAGE,DEFUSE`，`STATE` 的 `solved_mask` 多了 4（例如按鈕＋同步鎖＝5）。中途打 `pot 0` 讓旋鈕跑掉，計時會重來（伺服器 log 印「計時重來」）。
+
 ## 目前做到哪（協定 v0.4）
 
 | 已經有 | 還沒有（做到那一步才加） |
 |---|---|
-| 握手（PC、Arduino；Arduino 開機的 `HELLO` 也回 `ACK,HELLO`） | 同步鎖的判定：`POT`／`LEVER` 轉送、兩邊對準維持 1.5 秒 → `STAGE,DEFUSE`（④）。現在進了 `SYNC` 之後就停在那裡，只能等倒數歸零或 `RESET` |
+| 握手（PC、Arduino；Arduino 開機的 `HELLO` 也回 `ACK,HELLO`） | `DEFUSE` 之後：拔線（`SOLVED`／`FAIL,WIRES`）、`UNLOCK`／`FINAL`、勝利（⑤；`features.finale` 已經讀進來）。現在進了 `DEFUSE` 之後就停在那裡，只能等倒數歸零或 `RESET` |
 | Unity 的 `START`／`RESET`（4.8）；測試用 `DEBUG,START`／`DEBUG,RESET`（`--debug`） | 語音控制平台（`KW`、`features.platform_input: voice`）（選做） |
 | 每局出題（`crossdefuse/puzzles.py`，照 `manuals/puzzle-rules.md`）：隨機 4 位數序號；`CFG,SERIAL` → `CFG,BUTTON`（序號第一位奇數 `TAP`、偶數 `HOLD`，顏色隨機、數字查燈色表）→ `CFG,MORSE`（啟用時；8 個單字隨機）→ `CFG,SYNC`（旋鈕、拉桿目標各 1–8、不一樣）→ `CFG,WIRES`（序號最後一位查拔線表）。伺服器 log 會印出這局的答案 | |
 | **進 `SYNC`**（PROTOCOL 3.1）：啟用的 `BUTTON`、`MORSE` 都解除，而且平台停在 `E`、移動結束，才送 `STAGE,SYNC` 給兩端。平台剛移進 `E` 時等移動時間結束；平台本來就在 `E` 時，解除最後一個模組馬上送。進 `SYNC` 後方向鈕、按鈕、`FAIL,TRAP` 都不再有作用，倒數照跑 | |
+| **同步鎖**（PROTOCOL 4.6）：`POT`（Arduino）、`LEVER`（PC）只在 `SYNC` 收，值是 0–100 的整數（不對回 `ERR`）。`POT` 收到就轉給 PC，之後每次送 `STATE` 給 PC 後面都接著重送最新的 `POT`；`LEVER` 跟上次轉送的值不同才轉給 Arduino。兩邊都在目標 ±`sync.tolerance_steps` 格（0.5）以內、一起維持 `sync.hold_ms`（1.5 秒）→ `solved_mask` 加 4（bit 2）、送 `STAGE,DEFUSE` 給兩端；任一邊離開範圍就重新計時，沒對準不算失誤。樹莓派不另外送 `SOLVED`，Unity、Arduino 看 `STAGE,DEFUSE` 和 `STATE` 的 `solved_mask`。Arduino 重開（`HELLO`）時清掉最新的 `POT`，計時重來，等 Arduino 回到 `SYNC` 重送目前值 | |
 | 每局隨機地圖（`crossdefuse/mapgen.py`）：8×8、12 顆尖刺球、線索 1（按鈕）2（摩斯碼；`features.morse: false` 時只放 1）；起點在最下列、一定是空格，出口在最上列、只有一個；BFS 保證不經過尖刺球也到得了出口和線索，而且最短路上一定有尖刺球。`--seed` 固定地圖 | |
 | 開局送 `MAP`、`POS`；`DIR`（Arduino）移動平台：只在 `EXPLORE`，移動中（`game.move_time_ms`）忽略新的方向，撞牆不動、不送訊息，移動了送 `POS` 給兩端；尖刺球格跟一般格子一樣；`STATE` 帶平台座標；`HELLO` 補送的是平台現在的位置 | |
-| 倒數；`STATE` 廣播（PC 200 ms、Arduino 1 s；`IDLE`、`OVER` 也送） | `DEFUSE` 之後：拔線（`SOLVED`／`FAIL,WIRES`）、`UNLOCK`／`FINAL`、勝利（⑤；`features.finale` 已經讀進來） |
+| 倒數；`STATE` 廣播（PC 200 ms、Arduino 1 s；`IDLE`、`OVER` 也送） | |
 | `FAIL,<seq>,BUTTON`／`MORSE` → `STRIKE`；滿 3 次 `GAME_OVER,LOSE,STRIKES` | |
 | `SOLVED,<seq>,BUTTON`／`MORSE` → `solved_mask` | |
 | 尖刺球 `FAIL,<seq>,TRAP`（PC）：只在 `EXPLORE` 算失誤，距離上一次算失誤的不到 `trap.cooldown_ms` 不算；平台不退回 | |
@@ -128,7 +142,7 @@ INFO    game   PC 已連上
 | 遊戲中收到 `HELLO` 補送開局資料＋`STAGE`＋`STATE`；`OVER` 時最後再補 `GAME_OVER` | |
 | 收到 `ERR` 只記 log、不回；送給 Arduino 的每行至少隔 5 ms | |
 
-給 VR 端：開局資料（`MODULES`、`CFG,SYNC`、`MAP`、`POS`）現在都會送了，PROTOCOL 4.2 的「開局資料收齊檢查」可以照協定完整打開；門上的旋鈕目標用 `CFG,SYNC` 的第一個數字。
+給 VR 端：開局資料（`MODULES`、`CFG,SYNC`、`MAP`、`POS`）現在都會送了，PROTOCOL 4.2 的「開局資料收齊檢查」可以照協定完整打開；門上的旋鈕目標用 `CFG,SYNC` 的第一個數字。同步鎖也做好了（④）：`SYNC` 時伺服器會把 Arduino 的 `POT` 轉給你、每 200 ms 重送一次；你送的 `LEVER` 轉給 Arduino 的 SG90。解開時樹莓派送 `STAGE,DEFUSE`，`STATE` 的 `solved_mask` 多 4，不會另外送 `SOLVED`。
 
 ## 在樹莓派上執行
 
@@ -197,14 +211,14 @@ cd ~/cross-defuse/rpi-server
 python3 -m venv .venv
 source .venv/bin/activate          # 每開一個新的終端機都要先 cd 再啟用
 pip install -r requirements-dev.txt
-python -m pytest -q                # 預期 142 passed
+python -m pytest -q                # 預期 165 passed
 cp config.example.yaml config.yaml # 接 Mega 時把 serial.arduino.port 改成 /dev/serial/by-id/...
 python server.py
 ```
 
 - Raspberry Pi OS Bookworm 之後（Trixie 也一樣）不允許直接用 pip 把套件裝進系統 Python，所以要先建立虛擬環境（venv）。`pip install` 需要網路，熱點要開著。
 - 只要執行、不跑測試的話，裝 `requirements.txt` 就夠了。
-- 已經有 `config.yaml` 的話，用 `diff config.example.yaml config.yaml` 看範本新增了哪些設定（例如 v0.4 的 `features.finale`、`trap.cooldown_ms`，③ 的 `features.platform_input`、`game.move_time_ms`），補進去；沒補的話用程式裡的預設值（`finale: false`、`cooldown_ms: 2000`、`platform_input: buttons`、`move_time_ms: 1000`；`features.morse` 沒寫是 `true`）。
+- 已經有 `config.yaml` 的話，用 `diff config.example.yaml config.yaml` 看範本新增了哪些設定（例如 v0.4 的 `features.finale`、`trap.cooldown_ms`，③ 的 `features.platform_input`、`game.move_time_ms`，④ 的 `sync`），補進去；沒補的話用程式裡的預設值（`finale: false`、`cooldown_ms: 2000`、`platform_input: buttons`、`move_time_ms: 1000`、`sync.tolerance_steps: 0.5`、`sync.hold_ms: 1500`；`features.morse` 沒寫是 `true`）。
 - 還沒有 Mega 時，在樹莓派上另開一個終端機跑 `python tools/fake_arduino.py`，PC 上跑 `python tools/fake_unity.py --host 172.20.10.14`，打 `start` 開局（送 `START,<seq>`）。失誤要從**假 Arduino** 打 `fail BUTTON`（中間是空格；從假 Unity 送會被忽略，只回 `ACK`）。
 - 查詢序列埠：`ls /dev/serial/by-id/`。用 by-id 的路徑比 `/dev/ttyACM0` 穩定，不會因為插拔順序不同而讓 Arduino 和 MAX78000 對調。
 - 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入（`groups` 要看得到 `dialout`）。
@@ -236,6 +250,8 @@ python server.py
 | `features.morse` | false | 摩斯碼。開發期間先關（`MODULES` 送 13），做好再改 true（15）；12/3 判斷點落後就一直關著。設定檔沒寫這一項時當作 true |
 | `features.finale` | false | 結尾（`UNLOCK` → `FINAL` → 轉拆彈鑰匙）。false 時拔對線直接 `GAME_OVER,WIN,DEFUSED`；開發期間先關，⑤ 才用到 |
 | `trap.cooldown_ms` | 2000 | `FAIL,TRAP` 算一次失誤後，這段時間內再收到只回 `ACK`（保險；Unity 自己有約 2 秒無敵） |
+| `sync.tolerance_steps` | 0.5 | 同步鎖：旋鈕、拉桿在目標 ± 幾格（刻度 0–9）以內算對準；0.5 格＝±10°＝0–100 的約 ±5.6。試玩後調整 |
+| `sync.hold_ms` | 1500 | 同步鎖：兩邊要一起對準維持多久才解開（中途離開範圍就重新計時）。試玩後調整 |
 | `serial.arduino.line_gap_ms` | 5 | 連續送好幾行給 Arduino 時，每行至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes） |
 
 每次啟動都會在 `logs/` 開一個新的 log 檔，完整記錄每一行收發（含時間），debug 時看這個。`*.log` 不會被 commit。
@@ -248,11 +264,11 @@ python -m pytest
 
 不需要硬體：
 
-- `tests/test_game.py`：遊戲邏輯（`START`／`RESET`、開局的 `CFG`／`MAP`／`POS`、進 `SYNC` 的三個條件、`DIR` 移動與移動時間、`--seed`、倒數、`STATE` 週期、失誤、尖刺球冷卻、seq 與上一局晚到的事件、`GAME_OVER`、`HELLO` 補送、`LEVER`／`POT` 快取），時間用假的，不用等。
+- `tests/test_game.py`：遊戲邏輯（`START`／`RESET`、開局的 `CFG`／`MAP`／`POS`、進 `SYNC` 的三個條件、同步鎖（`POT`／`LEVER` 轉送與重送、±0.5 格的邊界、維持 1.5 秒、離開範圍重新計時、Arduino 重開）、`DIR` 移動與移動時間、`--seed`、倒數、`STATE` 週期、失誤、尖刺球冷卻、seq 與上一局晚到的事件、`GAME_OVER`、`HELLO` 補送、`LEVER`／`POT` 快取），時間用假的，不用等。
 - `tests/test_puzzles.py`：出題（規則表的例子、每種顏色／單字／序號頭尾都抽得到、同步鎖兩個目標不一樣、`CFG` 的順序與格式）。
 - `tests/test_mapgen.py`：地圖生成（1000 個種子都合格：起點是空格、只有一個 `E`、有安全路線、最短路上有尖刺球）與平台移動（尖刺球格照常移動、撞牆不動）。
-- `tests/test_tools.py`：假程式的快捷鍵（假 Unity 的 `start` 送 `START,<seq>`）、地圖顯示。
-- `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `START`（`--seed` 固定地圖）→ `DIR` 移動平台 → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓到平台現在的位置），再測一次 `START` → `RESET`，約 7 秒跑完。
+- `tests/test_tools.py`：假程式的快捷鍵（假 Unity 的 `start` 送 `START,<seq>`；`pot`／`lever`／`aim`，`aim` 送的值一定在 ±0.5 格內）、地圖顯示、`STATE`／`POT` 不洗版。
+- `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `START`（`--seed` 固定地圖）→ `DIR` 移動平台 → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓到平台現在的位置），再測一次 `START` → `RESET`，以及同步鎖從頭到尾（走到 `E` → 解完模組 → `SYNC` → `POT` 轉送與重送、`LEVER` 只轉一次 → `STAGE,DEFUSE`），約 11 秒跑完。
 
 ## 架構
 
@@ -276,7 +292,7 @@ python -m pytest
 | `server.py` | 進入點：讀設定、開連線、跑主迴圈、回覆 `ERR` |
 | `crossdefuse/protocol.py` | 一行指令的解析與組字串 |
 | `crossdefuse/links.py` | UDP（PC）與 USB Serial（Arduino、MAX78000）：握手、斷線重連、送出佇列（每行間隔） |
-| `crossdefuse/game.py` | 遊戲狀態機：階段、倒數、`STATE`、失誤、seq、`GAME_OVER`、`HELLO` 補送、平台移動（同步鎖等依序加入，見「目前做到哪」） |
+| `crossdefuse/game.py` | 遊戲狀態機：階段、倒數、`STATE`、失誤、seq、`GAME_OVER`、`HELLO` 補送、平台移動、同步鎖（拔線等依序加入，見「目前做到哪」） |
 | `crossdefuse/mapgen.py` | 隨機地圖＋BFS 檢查＋平台移動（`move()`），只有邏輯 |
 | `crossdefuse/puzzles.py` | 每局出題：序號與各模組答案（規則表寫成資料），只有邏輯 |
 | `tools/fake_arduino.py` | 假 Arduino（鍵盤操作） |
