@@ -2,7 +2,7 @@
 
 import pytest
 
-from crossdefuse.game import (ARDUINO, EXPLORE, IDLE, OVER, PC, Game, GameConfig, Outbound,
+from crossdefuse.game import (ARDUINO, EXPLORE, IDLE, OVER, PC, SYNC, Game, GameConfig, Outbound,
                               SeqTracker)
 from crossdefuse.protocol import ProtocolError, parse_line
 
@@ -28,9 +28,10 @@ def connected(cfg=None, now=0.0):
 
 
 def setup(g):
-    """開局資料：MODULES、MAP、POS（PROTOCOL 4.2；⑤ 之前還沒有 CFG）。"""
+    """開局資料：MODULES → CFG,SERIAL → 各模組 CFG → MAP → POS（PROTOCOL 4.2）。"""
     m = g.gmap
-    return [f"MODULES,{g.cfg.enabled_mask}", m.to_map_line(), f"POS,{m.start[0]},{m.start[1]}"]
+    cfg = [",".join(map(str, ("CFG", *a))) for a in g.puzzle.cfg_args(morse=g.cfg.morse)]
+    return [f"MODULES,{g.cfg.enabled_mask}", *cfg, m.to_map_line(), f"POS,{m.start[0]},{m.start[1]}"]
 
 
 def xy(g):
@@ -497,7 +498,7 @@ def test_hello_in_over_ends_with_game_over():
     for i in (1, 2, 3):
         g.handle(ARDUINO, msg(f"FAIL,{i},BUTTON" if i == 1 else f"FAIL,{i},MORSE"), 1.0)
     out = lines(g.handle(PC, msg("HELLO"), 5.0), PC)
-    assert out[:5] == ["ACK,HELLO", *setup(g), "STAGE,OVER"]
+    assert out[:len(setup(g)) + 2] == ["ACK,HELLO", *setup(g), "STAGE,OVER"]
     assert out[-3:] == ["GAME_OVER,LOSE,STRIKES"] * 3
     out = lines(g.handle(ARDUINO, msg("HELLO"), 5.0), ARDUINO)
     assert out[-1] == "GAME_OVER,LOSE,STRIKES" and out.count("GAME_OVER,LOSE,STRIKES") == 1
@@ -540,7 +541,7 @@ def with_map(g, start=(3, 7)):
     """把這局的地圖換成上面這張固定的圖（平台移動的測試用）。"""
     g.gmap = mapgen.GameMap.from_field(8, 8, FIELD, start)
     g.pos = start
-    g.setup_lines[1] = g.gmap.to_map_line() + "\n"  # 補送時的 MAP 也換成這張
+    g.setup_lines[-1] = g.gmap.to_map_line() + "\n"  # 補送時的 MAP 也換成這張
     return g
 
 
@@ -625,7 +626,9 @@ def test_hello_resends_current_pos_not_start():
     g = with_map(started())
     g.handle(ARDUINO, msg("DIR,LEFT"), 1.0)
     out = lines(g.handle(PC, msg("HELLO"), 3.0), PC)
-    assert out[:4] == ["ACK,HELLO", "MODULES,15", "MAP,8,8," + FIELD, "POS,2,7"]
+    n = len(g.setup_lines)
+    assert out[0] == "ACK,HELLO" and out[1] == "MODULES,15" and out[2].startswith("CFG,SERIAL,")
+    assert out[n:n + 2] == ["MAP,8,8," + FIELD, "POS,2,7"]   # out[0] 是 ACK,HELLO
     assert out[-1] == "STATE,297,0,0,EXPLORE,2,7"
 
 
@@ -645,3 +648,93 @@ def test_config_platform_input_and_move_time():
     assert GameConfig.from_config({}).platform_input == "buttons"
     with pytest.raises(ValueError):
         GameConfig.from_config({"features": {"platform_input": "keyboard"}})
+
+
+# --- ⑤a 出題與進 SYNC（PROTOCOL 3.1、4.2）----------------------------------------------
+
+
+def test_start_sends_cfg_for_enabled_modules_in_order():
+    g = started()  # 程式預設 morse 開
+    names = [line.split(",")[1] for line in setup(g) if line.startswith("CFG,")]
+    assert names == ["SERIAL", "BUTTON", "MORSE", "SYNC", "WIRES"]
+    g = started(GameConfig(morse=False))
+    names = [line.split(",")[1] for line in setup(g) if line.startswith("CFG,")]
+    assert names == ["SERIAL", "BUTTON", "SYNC", "WIRES"]   # 沒啟用摩斯碼就不送 CFG,MORSE
+
+
+def test_seed_gives_same_puzzle():
+    a, b = started(GameConfig(seed=11)), started(GameConfig(seed=11))
+    assert a.puzzle == b.puzzle and a.gmap == b.gmap
+
+
+def near_exit(cfg=None):
+    """平台在出口 E（3,0）正下方的一局：DIR,UP 一步就到 E。"""
+    return with_map(started(cfg or GameConfig(morse=False)), start=(3, 1))
+
+
+def test_sync_waits_until_platform_stops_on_exit():
+    g = near_exit()
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)     # 模組解完，但平台還沒到 E
+    assert g.stage == EXPLORE
+    g.handle(ARDUINO, msg("DIR,UP"), 2.0)              # 移進 E
+    assert not any(line.startswith("STAGE") for line in lines(g.tick(2.5), PC))  # 還在移動
+    assert g.stage == EXPLORE
+    out = g.tick(3.0)                                  # 移動結束
+    assert (PC, "STAGE,SYNC") in lines(out) and (ARDUINO, "STAGE,SYNC") in lines(out)
+    assert g.stage == SYNC
+    assert lines(g.tick(3.2), PC) == ["STATE,297,0,1,SYNC,3,0"]   # 開局後 3.2 秒
+
+
+def test_sync_immediately_when_last_module_solved_on_exit():
+    g = near_exit()
+    g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    g.tick(2.0)                                        # 停在 E，但按鈕還沒解
+    assert g.stage == EXPLORE
+    out = g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 5.0)
+    assert lines(out) == [(ARDUINO, "ACK,1"), (PC, "STAGE,SYNC"), (ARDUINO, "STAGE,SYNC")]
+
+
+def test_sync_needs_morse_too_when_enabled():
+    g = near_exit(GameConfig(morse=True))
+    g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    g.tick(2.0)
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 3.0)
+    assert g.stage == EXPLORE                          # 摩斯碼還沒解
+    out = g.handle(ARDUINO, msg("SOLVED,2,MORSE"), 4.0)
+    assert (PC, "STAGE,SYNC") in lines(out) and g.solved_mask == 3
+
+
+def test_no_sync_when_platform_leaves_exit_or_not_there():
+    g = with_map(started(GameConfig(morse=False)))     # 起點 (3,7)，離 E 很遠
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)
+    for t in (1.0, 5.0, 9.0):
+        assert not any(line.startswith("STAGE") for line in lines(g.tick(t), PC))
+    assert g.stage == EXPLORE
+    g.handle(ARDUINO, msg("DIR,UP"), 10.0)             # 往上一格，還不是 E
+    g.tick(12.0)
+    assert g.stage == EXPLORE
+
+
+def test_in_sync_dir_button_and_trap_do_nothing_but_clock_runs():
+    g = near_exit()
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)
+    g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    g.tick(2.0)
+    assert g.stage == SYNC
+    assert g.handle(ARDUINO, msg("DIR,DOWN"), 3.0) == []          # 平台留在 E
+    assert lines(g.handle(ARDUINO, msg("FAIL,2,BUTTON"), 3.0)) == [(ARDUINO, "ACK,2")]
+    assert lines(g.handle(PC, msg("FAIL,1001,TRAP"), 3.0)) == [(PC, "ACK,1001")]
+    assert g.strikes == 0 and g.pos == (3, 0)
+    g.tick(10.0)
+    assert g.remaining_sec == 290                                  # SYNC 時倒數照跑
+
+
+def test_hello_in_sync_resends_stage_sync_and_reset_goes_idle():
+    g = near_exit()
+    g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)
+    g.handle(ARDUINO, msg("DIR,UP"), 1.0)
+    g.tick(2.0)
+    out = lines(g.handle(PC, msg("HELLO"), 3.0), PC)
+    assert "STAGE,SYNC" in out and any(line.startswith("CFG,SYNC,") for line in out)
+    g.handle(PC, msg("RESET,1001"), 4.0)
+    assert g.stage == IDLE and g.puzzle is None

@@ -11,8 +11,9 @@
   ① 握手
   ② 倒數、STATE、STRIKE、seq 去重與 ACK、GAME_OVER、HELLO 後補送
   v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除
-  ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台（這一版）
-  ④ 同步鎖   ⑤ 出題、進 SYNC 的條件、結尾（features.finale）、勝負
+  ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台
+  ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件（這一版）
+  ④ 同步鎖（POT／LEVER、判定 → DEFUSE）   ⑤ 拔線、結尾（features.finale）、勝利
 
 協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
 """
@@ -25,7 +26,7 @@ import random
 from collections import deque
 from dataclasses import dataclass
 
-from . import mapgen
+from . import mapgen, puzzles
 from .protocol import Message, ProtocolError, format_msg
 
 log = logging.getLogger("game")
@@ -56,6 +57,9 @@ EVENT_FROM = {
     ("SOLVED", "UNLOCK"): PC,     # VR 拉下拉桿（結尾）
     ("SOLVED", "FINAL"): ARDUINO,  # 拆彈鑰匙 OFF → ON（結尾）
 }
+
+# PROTOCOL 3.1：進 SYNC 前要解除的模組（只算這局有啟用的）
+MODULES_BEFORE_SYNC = (1 << MODULE_BITS["BUTTON"]) | (1 << MODULE_BITS["MORSE"])
 
 # PROTOCOL 4.5：平台的方向輸入來源（features.platform_input）
 PLATFORM_INPUTS = ("buttons", "voice")
@@ -177,6 +181,7 @@ class Game:
         self.solved_mask = 0
         self.pos = (0, 0)  # IDLE 固定送 0,0（PROTOCOL 4.3）；開局後是 mapgen 的起點
         self.gmap: mapgen.GameMap | None = None  # 這一局的地圖（開局時產生）
+        self.puzzle: puzzles.Puzzle | None = None  # 這一局的題目（序號、各模組答案）
         self.move_until = 0.0  # 平台移動到這個時間才抵達；之前收到的方向一律忽略（4.5）
         self.result: tuple[str, str] | None = None  # (WIN／LOSE, 原因)
         # 上一次算失誤的 FAIL,TRAP 是什麼時候（PROTOCOL 4.5 的冷卻）；新的一局、RESET 歸零
@@ -255,6 +260,9 @@ class Game:
     def tick(self, now: float) -> list[Outbound]:
         """主迴圈每 20 ms 呼叫一次：倒數、定時廣播 STATE。"""
         out = self._advance(now)
+
+        # 平台移動結束時抵達 E、模組也都解完 → 進 SYNC（PROTOCOL 3.1）
+        out += self._check_sync(now)
 
         # PROTOCOL 4.3：握手後就一直廣播，IDLE、OVER 也照送
         for dest, ready, interval in (
@@ -381,9 +389,26 @@ class Game:
         if cmd == "SOLVED":
             self.solved_mask |= bit
             log.info("%s 解除（solved_mask=%d）", name, self.solved_mask)
-            # TODO(⑤)：啟用的都解除、而且平台停在 E、沒有在移動 → STAGE,SYNC（PROTOCOL 3.1）
-            return []
+            return self._check_sync(now)  # 平台本來就停在 E：解除最後一個模組時馬上進 SYNC
         return self._strike(name, now)
+
+    def _check_sync(self, now: float) -> list[Outbound]:
+        """進入 SYNC 的三個條件同時成立才送 STAGE,SYNC（PROTOCOL 3.1）：
+        ① 啟用的 BUTTON、MORSE 都已解除 ② 平台在出口 E ③ 平台沒有在移動（move_time_ms 已結束）。
+        平台剛移進 E：等移動時間結束（tick 時）才送；平台本來就停在 E：解除最後一個模組時馬上送。
+        進 SYNC 後方向鈕、按鈕、FAIL,TRAP 都只在 EXPLORE 算，所以自然就沒反應。"""
+        if self.stage != EXPLORE or self.gmap is None:
+            return []
+        need = self.cfg.enabled_mask & MODULES_BEFORE_SYNC
+        if (self.solved_mask & need) != need:
+            return []
+        if self.pos != self.gmap.exit or now < self.move_until:
+            return []
+        self.stage = SYNC
+        log.info("模組都解除、平台停在出口 %s：進入 SYNC（剩 %d 秒）", self.pos, self.remaining_sec)
+        line = format_msg("STAGE", SYNC)
+        # TODO(④)：同步鎖（POT／LEVER 轉送、判定 → STAGE,DEFUSE）
+        return [Outbound(PC, line), Outbound(ARDUINO, line)]
 
     def _strike(self, why: str, now: float) -> list[Outbound]:
         self.strikes += 1
@@ -425,7 +450,7 @@ class Game:
         self.pos = r.pos
         self.move_until = now + self.cfg.move_time_ms / 1000.0
         log.info("平台往 %s 移到 %s（%s）", direction, self.pos, self.gmap.cell(self.pos))
-        # TODO(⑤)：平台抵達 E（move_until 之後）、啟用的模組都解除 → STAGE,SYNC（PROTOCOL 3.1）
+        # 抵達 E 的話，移動時間結束後由 tick 的 _check_sync 判斷要不要進 SYNC
         pos_line = self._pos_line()
         return [Outbound(PC, pos_line), Outbound(ARDUINO, pos_line)]
 
@@ -438,7 +463,7 @@ class Game:
         return format_msg("POS", *self.pos)
 
     def _setup_out(self, dest: str) -> list[Outbound]:
-        """開局資料：MODULES →（⑤：CFG,SERIAL → 各模組 CFG）→ MAP → POS（平台現在的位置）。"""
+        """開局資料：MODULES → CFG,SERIAL → 各模組 CFG → MAP → POS（平台現在的位置）。"""
         lines = list(self.setup_lines)
         if self.gmap is not None:
             lines.append(self._pos_line())
@@ -491,11 +516,17 @@ class Game:
         self.gmap = mapgen.generate(self.rng, n_clues=2 if self.cfg.morse else 1)
         self.pos = self.gmap.start
         self.move_until = now
-        # 開局資料（PROTOCOL 4.2）：MODULES →（TODO ⑤：CFG,SERIAL → 各模組 CFG）→ MAP → POS
-        self.setup_lines = [format_msg("MODULES", self.cfg.enabled_mask),
-                            format_msg("MAP", self.gmap.width, self.gmap.height, self.gmap.cells)]
+        # 出題（manuals/puzzle-rules.md）：地圖之後才抽，--seed 時地圖跟 ③ 一樣
+        self.puzzle = puzzles.generate(self.rng)
+        # 開局資料（PROTOCOL 4.2）：MODULES → CFG,SERIAL → 各啟用模組的 CFG → MAP → POS
+        self.setup_lines = [format_msg("MODULES", self.cfg.enabled_mask)]
+        self.setup_lines += [format_msg("CFG", *args)
+                             for args in self.puzzle.cfg_args(morse=self.cfg.morse)]
+        self.setup_lines.append(
+            format_msg("MAP", self.gmap.width, self.gmap.height, self.gmap.cells))
         log.info("開局：%d 秒、enabled_mask=%d、起點 %s、出口 %s\n%s", self.cfg.time_limit_sec,
                  self.cfg.enabled_mask, self.gmap.start, self.gmap.exit, self.gmap.render())
+        log.info("這局的答案：%s", self.puzzle.describe())
         out: list[Outbound] = []
         for dest in (PC, ARDUINO):
             out += self._setup_out(dest)
