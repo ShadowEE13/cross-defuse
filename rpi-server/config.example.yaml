@@ -31,6 +31,10 @@ features:
 trap:
   cooldown_ms: 2000        # FAIL,TRAP 算一次失誤後，這段時間內再收到不算（保險；Unity 自己有約 2 秒無敵）
 
+sync:                      # 同步鎖（PROTOCOL 4.6），試玩後調整
+  tolerance_steps: 0.5     # 旋鈕、拉桿在目標 ± 幾格（刻度 0–9）以內算對準；0.5 格＝±10°＝0–100 的約 ±5.6
+  hold_ms: 1500            # 兩邊要一起對準維持多久才解開；中途任一邊離開範圍就重新計時
+
 game:
   time_limit_sec: 300      # 倒數時間（秒）；開局前 STATE 也送這個值
   max_strikes: 3           # 失誤上限，滿了就 GAME_OVER,LOSE,STRIKES
