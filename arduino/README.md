@@ -27,7 +27,7 @@ Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所
 
 1. 用 USB 把 Arduino 接到電腦
 2. Arduino IDE 開啟 `bomb_firmware/bomb_firmware.ino`
-3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）和點矩陣（`ENABLE_MATRIX`）；倒數、LCD、點矩陣要先裝好上表的 library。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
+3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）和按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）；倒數、LCD、點矩陣要先裝好上表的 library。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
 4. Tools → Board 選 **Arduino Mega or Mega 2560**（Uno 階段選 Arduino Uno），Port 選對應的序列埠
 5. Upload
 6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：`python server.py --arduino COM5`）
@@ -62,10 +62,31 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 - LCD：第 1 行依階段顯示（`CROSS DEFUSE`、`FIND THE CLUES`、`LEVER TARGET 6`、`PULL ONE WIRE`、`LEVER UNLOCKED`、`TURN THE KEY`、`DEFUSED`／`BOOM`），第 2 行 `SERIAL 4827`（`IDLE` 時一律 `SERIAL ----`）。試 `STAGE,SYNC` 前先送 `CFG,SYNC,3,6`。
 - 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
 - 方向鈕（③）：只在 `EXPLORE` 送 `DIR,UP`／`DOWN`／`LEFT`／`RIGHT`，按一下送一次（按住不連發）；`IDLE`、`SYNC` 等階段按了沒反應。
+- 按鈕模組（⑤）：見下面「按鈕模組單獨測」。
 - `STAGE,IDLE`（RESET）：LCD 回到 `CROSS DEFUSE`／`SERIAL ----`、TM1637 顯示下一個 `STATE` 的秒數、失誤燈依 `STATE` 熄掉、蜂鳴器馬上停、點矩陣整片關掉、方向鈕沒反應。
 - LCD 不亮或亂碼：先轉 I2C 轉接板上的可變電阻調對比；還是不行就把 `config.h` 的 `LCD_I2C_ADDR` 從 `0x27` 改成 `0x3F`。
 - LCD 換字時會看到字一個一個出來（整行大約 0.1 秒）：這是故意的，見下面「loop() 一輪的時間」。
 - TM1637 亂碼或少段：把 `config.h` 的 `TM1637_BIT_DELAY_US` 從 20 調大（例如 50），再用 `DUMP` 確認 `loopmax_us`。
+
+### 按鈕模組單獨測（⑤；樹莓派還沒出題時）
+
+樹莓派要到 ⑤ 才會送 `CFG,SERIAL`、`CFG,BUTTON`，在那之前用 Serial Monitor 手打。按鈕只在這些條件都成立時才算數：`EXPLORE`、`MODULES` 有啟用 `BUTTON`（bit 0）、收過 `CFG,BUTTON`、還沒解除。
+
+```
+MODULES,13                  → 啟用 BUTTON（13＝按鈕＋同步鎖＋拔線）
+CFG,SERIAL,4827
+CFG,BUTTON,TAP,B,4          → 短按題：按下燈條亮藍色，1 秒內放開 → SOLVED,<seq>,BUTTON
+GAME_START,300
+```
+
+- 燈條只在按住時亮 `CFG,BUTTON` 的顏色：`R` 紅、`B` 藍、`Y` 黃（紅＋綠）、`W` 白（紅＋綠＋藍）。
+- `TAP`：按住不到 1 秒（`BUTTON_LONG_MS`）放開 → `SOLVED,<seq>,BUTTON`；太久才放開 → `FAIL,<seq>,BUTTON`。
+- `HOLD`：不到 1 秒就放開 → `FAIL`；按住超過 1 秒，放開那一刻 TM1637 顯示的四位數裡有答案的數字 → `SOLVED`，沒有 → `FAIL`。例如送 `CFG,BUTTON,HOLD,R,1`、`GAME_START,300` 後，再送 `STATE,252,0,0,EXPLORE,3,7` 跳到 `04:12`，長按到 `04:11` 放開就是 `SOLVED`；在 `04:59`、`04:58` 放開是 `FAIL`。
+- 解除後 Arduino 自己鎖住（再按燈不亮、不送）；下一個 `GAME_START` 才解開。Arduino 重開後看 `STATE` 的 `solved_mask`（bit 0）鎖回去，例如 `STATE,280,0,1,EXPLORE,3,7`。
+- 失誤（`FAIL`）之後可以再試；失誤數由樹莓派記（送 `STRIKE`），單獨測時不會變。
+- 開局時就按著不算，要放開再按；按住時換階段、`STAGE,IDLE`、收到 `solved_mask`，這一下作廢、不送。
+- `DUMP` 多兩個欄位：`btn=`（防彈跳後是不是按著，1＝按著）、`btnpin=`（腳位原始電位）。大按鈕是常閉接點（`config.h` 的 `BIG_BUTTON_NC 1`）：放著 `btnpin=0`、按下 `btnpin=1`；放著也一直是 1 就是線鬆了或斷了。換成常開按鈕（或在 Wokwi 上模擬）要把 `BIG_BUTTON_NC` 改成 0。
+- RGB 是共陽 LED（長腳接 5V，腳位 LOW 才亮），`config.h` 的 `RGB_COMMON_ANODE` 預設 1。換成共陰 LED（長腳接 GND）要改成 0。
 
 ### 點矩陣方向
 
@@ -112,14 +133,15 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `pins.h` | 所有腳位，分 Mega 與 Uno 兩組；Uno 同時開到共用腳位的模組會編譯失敗並說明原因 |
 | `protocol.h/.cpp` | 收行（緩衝 96 bytes，超過 95 字元整行丟掉）、拆逗號、送 `HELLO`／`ERR`／`SOLVED`／`FAIL`／`DIR`／`POT` |
 | `game_state.h/.cpp` | 解析樹莓派送來的每一種指令，存成全域的 `G`（階段、倒數、失誤、序號、各模組的 `CFG`、地圖、平台位置），格式錯就回 `ERR` |
-| `input.h/.cpp` | `DebouncedInput`（按鈕、拔線防彈跳）、`Knob`（旋鈕平滑、0–100、分檔＋遲滯） |
-| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、方向鈕、倒數、點矩陣、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
+| `input.h/.cpp` | `DebouncedInput`（按鈕、拔線防彈跳；`invert` 給常閉按鈕用）、`Knob`（旋鈕平滑、0–100、分檔＋遲滯） |
+| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、方向鈕、按鈕、倒數、點矩陣、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
 | `strike_leds.h/.cpp` | ② 3 顆失誤燈（`ENABLE_STRIKE_LEDS`） |
 | `countdown.h/.cpp` | ② TM1637 倒數（只寫有變的位數，一輪一位）、依事件放音效（`ENABLE_COUNTDOWN`） |
 | `sound.h/.cpp` | 無源蜂鳴器的非阻塞音效（失誤、滴答、階段提示、拆彈成功、爆炸），音高和長度在檔案開頭改 |
 | `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 2 個位元組（`ENABLE_LCD`） |
 | `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
+| `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB 燈條：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
 | `matrix.h/.cpp` | ③ 點矩陣（MAX7219）：只寫有變的列，走慢的輸出（`ENABLE_MATRIX`） |
 | `matrix_frame.h/.cpp` | ③ 點矩陣的畫面計算（地圖、平台、閃法、`IDLE` 不畫、方向轉換），沒有硬體，可以在電腦上測 |
 | `../tools/serial_burst.py` | 實機壓力測試（見上面「壓力測試」） |
@@ -156,9 +178,9 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 
 Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」，用單排排線一次插好：尾端雙排針是雙數腳一排、單數腳一排，最上面兩支 5V、最下面兩支 GND。GND 的走法（哪些接電源軌、哪些接 Mega）見 hardware/README.md。
 
-- 按鈕（含鑰匙開關）、拔線都用 `INPUT_PULLUP`：按鈕另一腳接 GND，按下＝LOW；拔線一端接腳位、一端接 GND，插著＝LOW、拔掉＝HIGH。
-- RGB 只用開／關：紅、藍、黃（紅＋綠）、白（紅＋綠＋藍），不需要 PWM 腳。
-- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（開蓋＋拆彈按鈕）只在 Mega 或 Wokwi 上做。
+- 按鈕（含鑰匙開關）、拔線都用 `INPUT_PULLUP`：按鈕另一腳接 GND，按下＝LOW；拔線一端接腳位、一端接 GND，插著＝LOW、拔掉＝HIGH。大按鈕是常閉接點，放著＝LOW、按下＝HIGH，韌體用 `BIG_BUTTON_NC 1` 反過來。
+- RGB 只用開／關：紅、藍、黃（紅＋綠）、白（紅＋綠＋藍），不需要 PWM 腳。RGB 是共陽：長腳接 5V，三色各串 220 Ω 接 D8–10，腳位 LOW 才亮（`RGB_COMMON_ANODE 1`）。
+- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（開蓋＋拆彈按鈕）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON` 在 Uno 上預設是 0；要在 Uno 上測按鈕，改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
 
 ## 用 Wokwi 模擬（零件到手前）
 
@@ -166,7 +188,7 @@ Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」�
 
 ## 在電腦上跑測試（選用）
 
-協定解析、防彈跳、倒數／LCD／點矩陣的顯示內容、方向鈕和 `loop()` 時間可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）。同一份測試會用 Mega 和 Uno 的腳位各編一次：
+協定解析、防彈跳、倒數／LCD／點矩陣的顯示內容、方向鈕、按鈕判題和 `loop()` 時間可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）。同一份測試會用 Mega 和 Uno 的腳位各編一次：
 
 ```bash
 bash arduino/tests/run.sh      # 在 repo 根目錄執行

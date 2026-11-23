@@ -30,7 +30,11 @@
 #define ENABLE_SYNC 0   // ④ 同步鎖：旋鈕 → POT、LEVER → SG90
 #endif
 #ifndef ENABLE_BUTTON
-#define ENABLE_BUTTON 0   // ⑤ 大按鈕＋RGB 燈條
+#if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
+#define ENABLE_BUTTON 1   // ⑤ 大按鈕＋RGB 燈條（TAP／HOLD 判題）
+#else
+#define ENABLE_BUTTON 0   // Uno：按鈕的 RGB 和方向鈕共用腳位，要測按鈕時改 1、把 ENABLE_DPAD 和 ENABLE_STRIKE_LEDS 改 0
+#endif
 #endif
 #ifndef ENABLE_WIRES
 #define ENABLE_WIRES 0   // ⑥ 拔線 5 條
@@ -57,13 +61,18 @@
 // ---------- 遊戲 ----------
 #define MAX_STRIKES        3
 #define BUTTON_LONG_MS 1000    // 謎題規則：按住不到這麼久就放開＝短按（TAP），超過＝長按（HOLD）
+#ifndef BIG_BUTTON_NC
+#define BIG_BUTTON_NC      1    // 大按鈕是常閉接點（TEND T2BMRR-2B）：放著＝LOW、按下＝HIGH，讀值反過來。換常開按鈕或 Wokwi 時改 0
+#endif
 #define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
 #define LID_CLOSED_DEG     0    // 結尾：蓋子關著時開蓋伺服馬達的角度
 #define LID_OPEN_DEG       100  // 結尾：蓋子打開的角度（裝好後實測調整）
 #define FINAL_ARM_MS       800  // 結尾：開始開蓋後多久拆彈按鈕才生效（等蓋子打開）
 
 // ---------- 零件 ----------
-#define RGB_COMMON_ANODE   0    // RGB LED 共陽極填 1（共陽極是 LOW 才亮）
+#ifndef RGB_COMMON_ANODE
+#define RGB_COMMON_ANODE   1    // 1＝共陽（長腳接 5V，腳位 LOW 才亮；實際零件 11/23 確認）；共陰填 0
+#endif
 #define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
 #ifndef MATRIX_ROTATION
 #define MATRIX_ROTATION    1    // 點矩陣裝上去的方向：0／1／2／3＝不轉／順時針 90°／180°／270°（arduino/README「點矩陣方向」）

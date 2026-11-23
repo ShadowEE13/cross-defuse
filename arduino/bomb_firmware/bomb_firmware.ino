@@ -17,6 +17,7 @@
 #include "game_state.h"
 #include "input.h"
 #include "modules.h"
+#include "button.h"
 
 static proto::LineReader reader;
 
@@ -55,6 +56,12 @@ static void dumpState(uint32_t now) {
   Serial.print(G.posX);
   Serial.print(' ');
   Serial.print(G.posY);
+#if ENABLE_BUTTON
+  Serial.print(F(",btn="));
+  Serial.print(buttonPressed() ? 1 : 0);   // 防彈跳後按著＝1（常閉已經反過來）
+  Serial.print(F(",btnpin="));
+  Serial.print(buttonPinLevel());           // 腳位原始電位：常閉放著 0、按下 1，一直是 1 就是線斷了
+#endif
   Serial.print(F(",dropped="));
   Serial.print(reader.dropped());
   Serial.print(F(",loopmax_us="));

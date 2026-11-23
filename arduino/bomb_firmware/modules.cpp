@@ -18,6 +18,9 @@
 #if ENABLE_MATRIX
 #include "matrix.h"
 #endif
+#if ENABLE_BUTTON
+#include "button.h"
+#endif
 // 之後的模組照同樣方式在這裡 include
 
 // ---------------- 慢的輸出：一輪 loop 一次（見 modules.h）----------------
@@ -65,6 +68,9 @@ void modulesBegin() {
 #if ENABLE_MATRIX
   matrixBegin();
 #endif
+#if ENABLE_BUTTON
+  buttonBegin();
+#endif
 }
 
 void modulesUpdate(uint32_t now, bool rxBusy) {
@@ -72,6 +78,9 @@ void modulesUpdate(uint32_t now, bool rxBusy) {
   // 慢的輸出誰先拿：倒數（一秒只換一兩位數）→ 點矩陣（閃爍要準時）→ LCD（用剩下的輪次）
 #if ENABLE_DPAD
   dpadUpdate(now);   // 輸入先讀，不佔慢輸出的機會
+#endif
+#if ENABLE_BUTTON
+  buttonUpdate(now);   // 大按鈕＋RGB：只用 digitalRead／digitalWrite，不佔慢輸出的機會
 #endif
 #if ENABLE_HEARTBEAT
   heartbeatUpdate(now);
