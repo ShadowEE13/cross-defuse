@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from crossdefuse import mapgen
+from crossdefuse import mapgen, puzzles
 from server import Server, err_line
 
 
@@ -131,6 +131,19 @@ def running():
     close()
 
 
+def wait_arduino_settled(srv, ard, timeout: float = 3.0) -> None:
+    """開局前先等 Arduino 這條線完全穩定：開機 HELLO 已經回過 ACK、序列埠握手也完成了。
+
+    兩件事的先後不一定（電腦忙的時候，開機 HELLO 可能比握手的 ACK 先到）。開局後才完成的話，
+    伺服器會照 PROTOCOL 4.1 補送整局（STAGE,EXPLORE……），測試就分不出是哪一批。
+    """
+    assert ard.wait_line("ACK,HELLO", timeout) == "ACK,HELLO"
+    end = time.monotonic() + timeout
+    while not srv.game.arduino_ready and time.monotonic() < end:
+        time.sleep(0.02)
+    assert srv.game.arduino_ready
+
+
 def assert_alive(th, pc_send, pc_recv):
     """伺服器還活著：主迴圈還在跑，而且 HELLO 還會回 ACK,HELLO。"""
     assert th.is_alive()
@@ -219,12 +232,14 @@ def recv_until(pc_recv, want: bytes, keep_state=False, limit=40) -> list[bytes]:
 def test_full_round_over_sockets():
     # 不加 --debug：正式開局由 Unity 送 START,<seq>（PROTOCOL 4.8）
     srv, th, ard, pc_send, pc_recv, close = start_server(game={"time_limit_sec": 2}, seed=1)
-    # --seed 1 的第一局地圖（伺服器的 rng 是 Random(1)，第一次開局抽這張）
-    m = mapgen.generate(random.Random(1), n_clues=2)
+    # --seed 1 的第一局（伺服器的 rng 是 Random(1)，開局時先抽地圖、再出題）
+    rng = random.Random(1)
+    m = mapgen.generate(rng, n_clues=2)
+    cfg = [",".join(map(str, ("CFG", *a))) for a in puzzles.generate(rng).cfg_args()]
+    setup = [b"MODULES,15\n", *[(c + "\n").encode() for c in cfg], (m.to_map_line() + "\n").encode()]
     sx, sy = m.start
     try:
-        # 先等假 Arduino 的開機 HELLO 被回過，不然它在開局後才到會觸發補送，多出一組 MAP／POS
-        assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"
+        wait_arduino_settled(srv, ard)
         pc_send(b"HELLO\n")
         assert pc_recv() == b"ACK,HELLO\n"
         # 握手後就廣播 IDLE 的 STATE（PROTOCOL 4.3）
@@ -233,11 +248,12 @@ def test_full_round_over_sockets():
 
         pc_send(b"START,1795680000123\n")  # Unity 的 seq 是啟動時的 Unix 毫秒
         assert pc_recv() == b"ACK,1795680000123\n"
-        assert pc_recv() == b"MODULES,15\n"
-        assert pc_recv() == (m.to_map_line() + "\n").encode()
+        # 開局資料：MODULES → CFG,SERIAL → BUTTON → MORSE → SYNC → WIRES → MAP → POS（PROTOCOL 4.2）
+        assert [pc_recv() for _ in range(len(setup))] == setup
         assert pc_recv() == f"POS,{sx},{sy}\n".encode()
         assert pc_recv() == b"GAME_START,2\n"
         assert ard.wait_line("MODULES,") == "MODULES,15"
+        assert [ard.wait_line("CFG,") for _ in cfg] == cfg
         assert ard.wait_line("MAP,") == m.to_map_line()
         assert ard.wait_line("POS,") == f"POS,{sx},{sy}"
         assert ard.wait_line("GAME_START,") == "GAME_START,2"
@@ -268,8 +284,8 @@ def test_full_round_over_sockets():
 
         # Unity 漏收 GAME_OVER 時用 HELLO 補抓（PROTOCOL 4.1、4.3）
         pc_send(b"HELLO\n")
-        assert [pc_recv() for _ in range(8)] == [
-            b"ACK,HELLO\n", b"MODULES,15\n", (m.to_map_line() + "\n").encode(),
+        assert [pc_recv() for _ in range(len(setup) + 6)] == [
+            b"ACK,HELLO\n", *setup,
             f"POS,{sx},{sy - 1}\n".encode(),  # 補送的是平台現在的位置
             b"STAGE,OVER\n",
             b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n", b"GAME_OVER,LOSE,TIME\n"]
@@ -281,15 +297,14 @@ def test_full_round_over_sockets():
 def test_reset_over_sockets(running):
     """RESET：回 ACK，不送 GAME_OVER，改送 STAGE,IDLE＋IDLE 的 STATE 給兩端（PROTOCOL 4.8）。"""
     srv, th, ard, pc_send, pc_recv = running
-    # 先等假 Arduino 的開機 HELLO 被回過（連上後約 0.3 秒才送）。不然它在開局後才到，
-    # 伺服器會照 4.1 補送整局（STAGE,EXPLORE……），下面就分不出是哪一個 STAGE
-    assert ard.wait_line("ACK,HELLO") == "ACK,HELLO"
+    wait_arduino_settled(srv, ard)
     pc_send(b"HELLO\n")
     assert pc_recv() == b"ACK,HELLO\n"
     pc_send(b"START,1000\n")
-    got = [pc_recv() for _ in range(5)]
-    assert got[:2] == [b"ACK,1000\n", b"MODULES,15\n"] and got[-1] == b"GAME_START,300\n"
-    assert got[2].startswith(b"MAP,8,8,") and got[3].startswith(b"POS,")
+    got = [pc_recv() for _ in range(10)]  # ACK、MODULES、5 行 CFG、MAP、POS、GAME_START
+    assert got[:3] == [b"ACK,1000\n", b"MODULES,15\n", got[2]] and got[2].startswith(b"CFG,SERIAL,")
+    assert got[-1] == b"GAME_START,300\n"
+    assert got[-3].startswith(b"MAP,8,8,") and got[-2].startswith(b"POS,")
     assert ard.wait_line("GAME_START,") == "GAME_START,300"
     pc_send(b"START,1000\n")              # 重送的 START：只回 ACK，不會再開一局
     assert pc_recv() == b"ACK,1000\n"
