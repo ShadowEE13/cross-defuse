@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -19,6 +20,8 @@ public sealed class ServerCountdown : MonoBehaviour
 
     private TextMeshPro countdownText;
     private UdpClient udp;
+    private IPEndPoint serverEndPoint;
+    private readonly HashSet<SocketError> reportedSocketErrors = new HashSet<SocketError>();
     private float nextHelloAt;
     private float lastStateAt;
     private int displayedSeconds;
@@ -30,6 +33,7 @@ public sealed class ServerCountdown : MonoBehaviour
         displayedSeconds = -1;
         nextHelloAt = Time.unscaledTime;
         lastStateAt = float.NegativeInfinity;
+        reportedSocketErrors.Clear();
 
         if (!IPAddress.TryParse(serverAddress, out IPAddress address) ||
             address.AddressFamily != AddressFamily.InterNetwork)
@@ -42,7 +46,7 @@ public sealed class ServerCountdown : MonoBehaviour
         try
         {
             udp = new UdpClient(ClientPort);
-            udp.Connect(address, ServerPort);
+            serverEndPoint = new IPEndPoint(address, ServerPort);
             udp.Client.Blocking = false;
         }
         catch (SocketException exception)
@@ -58,24 +62,31 @@ public sealed class ServerCountdown : MonoBehaviour
         try
         {
             ReceiveStates(now);
-            if (now - lastStateAt >= RetryInterval && now >= nextHelloAt)
-            {
-                nextHelloAt = now + RetryInterval;
-                udp.Send(Hello, Hello.Length);
-            }
-        }
-        catch (SocketException exception) when (
-            exception.SocketErrorCode == SocketError.WouldBlock ||
-            exception.SocketErrorCode == SocketError.ConnectionReset ||
-            exception.SocketErrorCode == SocketError.ConnectionRefused)
-        {
-            // A local server may start after Unity or be restarted during a test.
         }
         catch (SocketException exception)
         {
-            Debug.LogError($"Countdown UDP stopped: {exception.Message}", this);
-            enabled = false;
+            ReportSocketError(exception);
         }
+
+        if (now - lastStateAt < RetryInterval || now < nextHelloAt)
+            return;
+
+        nextHelloAt = now + RetryInterval;
+        try
+        {
+            udp.Send(Hello, Hello.Length, serverEndPoint);
+        }
+        catch (SocketException exception)
+        {
+            ReportSocketError(exception);
+        }
+    }
+
+    private void ReportSocketError(SocketException exception)
+    {
+        if (exception.SocketErrorCode != SocketError.WouldBlock &&
+            reportedSocketErrors.Add(exception.SocketErrorCode))
+            Debug.LogWarning($"Countdown UDP: {exception.SocketErrorCode}. Will retry.", this);
     }
 
     private void ReceiveStates(float now)
@@ -84,8 +95,12 @@ public sealed class ServerCountdown : MonoBehaviour
         for (int packet = 0; packet < MaxPacketsPerFrame && udp.Client.Poll(0, SelectMode.SelectRead); packet++)
         {
             byte[] datagram = udp.Receive(ref sender);
-            foreach (string line in Encoding.ASCII.GetString(datagram).Split('\n'))
+            if (sender.Port != ServerPort)
+                continue;
+
+            foreach (string rawLine in Encoding.ASCII.GetString(datagram).Split('\n'))
             {
+                string line = rawLine.TrimEnd('\r');
                 if (!line.StartsWith("STATE,", StringComparison.Ordinal))
                     continue;
 
@@ -95,6 +110,7 @@ public sealed class ServerCountdown : MonoBehaviour
                     continue;
 
                 lastStateAt = now;
+                reportedSocketErrors.Clear();
                 if (seconds == displayedSeconds)
                     continue;
 
