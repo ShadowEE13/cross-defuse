@@ -3,10 +3,14 @@
 | 檔案 | 說明 | 期限 |
 |---|---|---|
 | `proposal.pdf` | 提案報告 | 11/12 |
-| `final-report.pdf` | 定稿報告 | 11/26 |
+| `final-report.pdf` | 定稿報告（原始稿 `final-report.md`） | 11/26 |
 | `slides.pdf` | 期末簡報（可另附 `slides.pptx` 原始檔） | 12/14 18:00 |
 | `demo.mp4` | Demo 影片（建議 50 MB 以下） | 12/14 18:00 |
 | `test-log.md` | 整合測試紀錄（選用） | — |
+| `images/` | 報告與 README 用的圖片 | — |
+| `dev-log/` | 開發日誌，一天一份 `YYYY-MM-DD.md`；平常寫在 `docs/dev-log` 分支，每週日開一次 PR 合併 | 每週日 |
+
+`docs/` 底下除了 `dev-log/` 以外都是共用檔案，PR 要對方 Approve 才能合併；`dev-log/` 由寫的人自己合併（見 [CONTRIBUTING.md](../CONTRIBUTING.md) 3.6、第 8 節）。
 
 繳交前請逐項確認 [SUBMISSION_CHECKLIST.md](SUBMISSION_CHECKLIST.md)。
 

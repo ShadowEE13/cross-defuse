@@ -1,4 +1,5 @@
 # 複製成 config.yaml 後依實際環境修改（config.yaml 不會被 commit）
+# 沒有 config.yaml 時，server.py 會先用這份範本
 
 network:
   listen_port: 5005        # 樹莓派接收 PC 訊息的 UDP port
@@ -7,18 +8,40 @@ network:
 
 serial:
   arduino:
-    port: /dev/serial/by-id/TODO     # 用 ls /dev/serial/by-id/ 查詢
+    # 樹莓派：/dev/serial/by-id/...（用 ls /dev/serial/by-id/ 查詢）
+    # Windows 直接接 Arduino：COM5 之類（裝置管理員查詢）
+    # 假 Arduino（tools/fake_arduino.py）：socket://127.0.0.1:7000
+    # 也可以不改這裡，執行時加 --arduino <位置> 覆蓋
+    port: socket://127.0.0.1:7000
     baudrate: 115200
-  max78000:                          # 選做：features.maze_input 為 voice 時才會開啟
+    boot_wait_sec: 2.0     # 開埠後 Arduino 會自動重開機，等這麼久再送 HELLO
+    line_gap_ms: 5         # 連續送好幾行時，每行之間至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes）
+  max78000:                # 選做：語音控制平台
+    enabled: false
     port: /dev/serial/by-id/TODO
     baudrate: 115200
 
-features:                  # 選做模組開關：沒做完或不穩定就設 false，其他模組照常運作
-  maze: false              # 語音迷宮（MAZE）
-  maze_input: buttons      # 迷宮方向輸入：buttons（Arduino 4 顆按鈕，DIR）或 voice（MAX78000，KW）
-  morse: false             # 摩斯閃光（MORSE）
+features:
+  morse: false             # 摩斯碼。開發期間先關（MODULES 送 13），摩斯碼做好再改 true（15）；
+                           # 12/3 判斷點落後就一直關著。PROTOCOL 第 3 節
+  platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）或 voice（MAX78000 語音，KW，選做）
+  finale: false            # 結尾（拔對線 → UNLOCK → FINAL → 轉鑰匙）。false：拔對線直接 GAME_OVER,WIN,DEFUSED
+                           # 開發期間先關，結尾（⑤、Arduino ⑧）做好再改 true；PROTOCOL 第 3 節
+
+trap:
+  cooldown_ms: 2000        # FAIL,TRAP 算一次失誤後，這段時間內再收到不算（保險；Unity 自己有約 2 秒無敵）
+
+sync:                      # 同步鎖（PROTOCOL 4.6），試玩後調整
+  tolerance_steps: 0.5     # 旋鈕、拉桿在目標 ± 幾格（刻度 0–9）以內算對準；0.5 格＝±10°＝0–100 的約 ±5.6
+  hold_ms: 1500            # 兩邊要一起對準維持多久才解開；中途任一邊離開範圍就重新計時
 
 game:
-  time_limit_sec: 300      # 倒數時間（秒）
-  max_strikes: 3           # 失誤上限
+  time_limit_sec: 300      # 倒數時間（秒）；開局前 STATE 也送這個值
+  max_strikes: 3           # 失誤上限，滿了就 GAME_OVER,LOSE,STRIKES
   state_interval_ms: 200   # 對 PC 廣播 STATE 的週期
+  arduino_state_interval_ms: 1000  # 對 Arduino 送 STATE 的週期
+  move_time_ms: 1000       # 平台移一格的時間；這段時間內再按方向鈕不理（VR 平台慢慢移，避免暈眩）
+
+log:
+  dir: logs                # 相對於 rpi-server/；每次啟動開一個新檔，*.log 不會被 commit
+  level: INFO              # 終端機顯示的等級；DEBUG 會連 STATE、POT、LEVER 都印

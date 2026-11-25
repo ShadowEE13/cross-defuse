@@ -11,7 +11,7 @@ Cross Defuse 兩人共用的 Git 規則。不確定怎麼做時先查這份文�
 1. **不直接在 `main`、`dev` 上 commit。** 所有修改都在自己的分支做，透過 Pull Request（PR）合併。
 2. **開工前先 `pull`，收工前一定 `push`。**
 3. **不 force push（`git push -f`）**，不修改已經 push 出去的歷史。
-4. **共用檔案修改前先在群組講一聲**：`protocol/PROTOCOL.md`、主場景 `Main.unity`、`ProjectSettings/`、`Packages/manifest.json`。
+4. **共用檔案修改前先在群組講一聲**（清單見第 8 節），而且一定要對方 Approve 才能合併。
 5. **commit 前先看 `git status`**，確認沒有不該進 repo 的檔案。
 
 ### 每天的流程（速查）
@@ -24,7 +24,7 @@ git status                                  # 3. 看改了什麼
 git add <檔案>                              # 4. 加入要 commit 的檔案
 git commit -m "feat(<範圍>): <說明>"        # 5. commit（重複 3～5）
 git push -u origin feature/<模組>          # 6. 推上 GitHub（之後只要 git push）
-# 7. GitHub 開 PR：base 選 dev → 對方 review → 合併
+# 7. GitHub 開 PR：base 選 dev → 照 3.6 判斷要不要等對方 Approve → 合併
 ```
 
 ---
@@ -86,7 +86,7 @@ repo 在 Settings → Rules → Rulesets 設了三組規則：
 
 | 規則 | 對象 | 內容 |
 |---|---|---|
-| `protect-dev` | `dev` | 只能透過 PR 合併（不需要 Approve，保留第 3.6 節的 24 小時規則）、只允許 Merge、禁止 force push 和刪除 |
+| `protect-dev` | `dev` | 只能透過 PR 合併（不強制 Approve，要不要等對方照第 3.6 節）、只允許 Merge、禁止 force push 和刪除 |
 | `protect-main` | `main` | 只能透過 PR 合併、需要 1 個 Approve、只允許 Merge、禁止 force push 和刪除 |
 | `protect-release-tags` | `v*` 標籤 | 推上去之後不能移動、不能刪除；仍然可以建立新標籤 |
 
@@ -136,8 +136,8 @@ git push                                 # 之後
 2. **base 選 `dev`**，compare 選你的分支。開發期間 repo 的預設分支是 `dev`，base 通常已經選好，但還是要看一眼。
 3. 標題用 commit 格式，例如 `feat(vr): 剪線模組`
 4. 填寫自動出現的 PR 模板（做了什麼、怎麼測試、協定有沒有變動）
-5. 右側 **Reviewers** 選對方
-6. **Create pull request**。Discord 的 `#github-pr` 會自動 @ reviewer，不用另外通知。
+5. 右側 **Reviewers**：動到共用檔案或對方負責的資料夾時**一定要選對方**；只動自己負責的資料夾可以選也可以不選（選了＝讓對方知道有這件事，不用等他）
+6. **Create pull request**。有選 reviewer 時，Discord 的 `#github-pr` 會自動 @ 對方，不用另外通知。
 
 ### 3.5 Review（由對方進行）
 
@@ -149,12 +149,27 @@ git push                                 # 之後
 | Comment | 有建議，但不擋合併 |
 | Request changes | 要改完才能合併 |
 
-- 收到 review 請求後 **24 小時內回應**。超過 24 小時沒人 review 的 PR，每天 21:00 會在 `#github-pr` 被提醒。
+- 要等你 Approve 的 PR（動到共用檔案或你負責的資料夾），收到後 **24 小時內回應**。超過 24 小時沒人 review 的 PR，每天 21:00 會在 `#github-pr` 被提醒。
+- 對方只動自己資料夾、已經自己合併的 PR，有空再看就好；有問題直接在 PR 留言，要改的部分另開 PR。
 - 看不懂就留言問。review 的目的是讓兩個人都知道對方改了什麼，不是挑錯。
 
 ### 3.6 合併
 
-對方 Approve 後就可以合併，**開 PR 的人或按 Approve 的人都可以按**。Approve 的人要合併前，先確認下面 4 點都成立；有任何一點不成立，就留給開 PR 的人合併。
+先看這個 PR 動到哪些檔案，決定要不要等對方 Approve：
+
+| PR 動到的檔案 | 合併規則 |
+|---|---|
+| 只有**自己負責的資料夾**（見下表） | **可以自己合併**，不用等 Approve。合併前確認：沒有衝突、沒勾「先不要合併」、PR 模板的「怎麼測試的」有寫實際跑過的結果 |
+| 有**共用檔案**（第 8 節），或有**對方負責的資料夾** | **一定要對方 Approve** 才能合併（前提見下方） |
+| `dev` → `main` 的里程碑 PR | 照第 11 節：兩人都實際跑過系統，對方 Approve 才合併 |
+
+| 誰負責 | 資料夾 |
+|---|---|
+| 實體端、韌體、樹莓派（馮奕勛） | `arduino/`、`rpi-server/`、`hardware/`、`max78000/` |
+| VR 端（江翰霖） | `unity/` |
+| 寫的人自己 | `docs/dev-log/` 裡自己寫的日誌 |
+
+要對方 Approve 的 PR，對方 Approve 後**開 PR 的人或按 Approve 的人都可以按合併**。Approve 的人要合併前，先確認下面 4 點都成立；有任何一點不成立，就留給開 PR 的人合併。
 
 | 前提 | 怎麼確認 |
 |---|---|
@@ -163,7 +178,7 @@ git push                                 # 之後
 | 沒有衝突 | PR 頁面顯示 **This branch has no conflicts with the base branch**；有衝突交回開 PR 的人解決 |
 | 沒有改到 `protocol/PROTOCOL.md` | 協定一改兩端都要跟著改，合併的時間點由開 PR 的人決定 |
 
-「Approve 的是最新版本」不論誰合併都適用：開 PR 的人在對方 Approve 後又推了新 commit，也要等對方重新 Approve 才能合併。
+「Approve 的是最新版本」不論誰合併都適用：開 PR 的人在對方 Approve 後又推了新 commit，也要等對方重新 Approve 才能合併。對方按了 **Request changes**，要改完、對方重新 Approve 才能合併；只動自己資料夾的 PR 被 Request changes 時，也要先處理完再合併。
 
 合併步驟（誰按都一樣）：
 
@@ -175,9 +190,7 @@ git push                                 # 之後
 
 - 還沒寫完、不需要 review：開成 **Draft**（Create pull request 旁的箭頭 → **Create draft pull request**），準備好再按 **Ready for review**。
 - 想先讓對方 review，但還不能合併（例如要等另一端一起改）：在 PR 模板勾「先不要合併」並寫原因，可以合併時再取消勾選。
-- 對方超過 24 小時完全沒 review（沒有 Approve、Comment 或 Request changes），而且這個 PR 只動到自己負責的模組（沒有改第 8 節的共用檔案），可以自己合併，並在群組說一聲。
-
-`dev` → `main` 的里程碑 PR 另外照第 11 節，兩人都 Approve 才合併。
+- 只動自己資料夾、可以自己合併的 PR，合併後 `#github-pr` 會自動通知，對方就知道了。
 
 ### 3.7 合併後
 
@@ -267,11 +280,18 @@ git push
 
 ## 8. 共用檔案的修改流程
 
-共用檔案：`protocol/PROTOCOL.md`、`Main.unity`、`ProjectSettings/`、`Packages/manifest.json`、根目錄 `README.md`。
+共用檔案（兩端都會用到、或代表整個專案的檔案）：
+
+- `protocol/`（`PROTOCOL.md`）、`manuals/`（謎題規則）
+- 根目錄 `README.md`、`CONTRIBUTING.md`
+- `.github/`（PR 模板、Discord 通知）、`.gitignore`、`.gitattributes`
+- `docs/` 裡除了 `docs/dev-log/` 以外的所有檔案：報告與簡報（`final-report*`、`proposal.pdf`、`slides*`）、demo 影片、`SUBMISSION_CHECKLIST.md`、`docs/README.md`、`docs/images/`，之後新增的也算
+
+Unity 的 `Main.unity`、`ProjectSettings/`、`Packages/manifest.json` 在 `unity/` 裡，屬於 VR 端負責的資料夾；主場景只由 VR 端負責人修改（第 7 節）。
 
 1. 先在群組說「我要改 X」。
-2. 在自己的分支修改。**PROTOCOL.md 的變動要和對應的程式放在同一個 PR。**
-3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**，不適用 24 小時自行合併的規則；改到 `PROTOCOL.md` 的 PR 只由開 PR 的人合併（見 3.6）。
+2. 在自己的分支修改。**PROTOCOL.md 的變動原則上和對應的程式放在同一個 PR**；如果兩端都要跟著改（例如 Unity 和樹莓派都要照新規則實作），可以先單獨開協定的 PR，合併後兩端再各自實作。
+3. PR 模板勾選「協定有變動」。**改到共用檔案的 PR 一定要對方 Approve 才能合併**；改到 `PROTOCOL.md` 的 PR 只由開 PR 的人合併（見 3.6）。
 4. 合併後，對方把 `dev` 合進自己的分支（第 4 節），並更新自己那一端的程式。
 
 ---
@@ -363,15 +383,15 @@ git switch feature/<新分支名>     # 到新分支繼續工作
 
 | 標籤 | 日期 | 條件 |
 |---|---|---|
-| `v0.1` | 11/26 | Repo 結構、通訊協定草稿、定稿報告 |
-| `v0.5` | 12/3 | 核心 5 個模組完成、通過判斷點（之後才開始做選做模組） |
+| `v0.1` | 11/26 | 端到端打通：開局握手 → 倒數 → 實體 TM1637 和 VR 同步顯示秒數；定稿報告 |
+| `v0.5` | 12/3 | 判斷點：關掉摩斯碼和結尾，一局能從頭玩到尾，點矩陣／同步鎖／按鈕／拔線在實體硬體上可解，連玩 3 局不斷線（通過後再加結尾、摩斯碼和選做） |
 | `v0.9` | 12/13 | 整合測試完成、demo 影片 |
 | `v1.0-submission` | 12/14 18:00 前 | 繳交版本 |
 
 到達里程碑時，把 `dev` 合併進 `main`：
 
 1. GitHub 開 PR：**base 選 `main`**，compare 選 `dev`，標題寫 `release: v0.5`。
-2. 兩人各自 `git pull` 並實際跑一次系統，**兩人都 Approve 才合併**。
+2. 兩人各自 `git pull` 並實際跑一次系統。開 PR 的人在 PR 裡寫測試結果，**對方 Approve 後才合併**（GitHub 上開 PR 的人不能 Approve 自己的 PR，所以由對方 Approve、開 PR 的人寫測試結果，代表兩人都確認過）。
 3. 合併後打標籤。**標籤推上去之後不要移動或刪除**：`protect-release-tags` 在 Ruleset 啟用後才會強制執行，啟用前也請自己遵守。打之前先確認目前在剛合併的 commit 上：
 
    ```bash

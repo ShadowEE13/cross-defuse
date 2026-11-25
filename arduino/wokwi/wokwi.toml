@@ -1,0 +1,6 @@
+# Wokwi for VS Code 用：先在 Arduino IDE 按 Sketch → Export Compiled Binary（選 Mega），
+# 產生的 .hex／.elf 會在 bomb_firmware/build/arduino.avr.mega/ 底下（build/ 已在 .gitignore）。
+[wokwi]
+version = 1
+firmware = '../bomb_firmware/build/arduino.avr.mega/bomb_firmware.ino.hex'
+elf = '../bomb_firmware/build/arduino.avr.mega/bomb_firmware.ino.elf'
