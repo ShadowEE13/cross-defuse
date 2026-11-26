@@ -8,7 +8,7 @@
 |---|---|
 | Demo 影片 | TODO：YouTube 連結 ／ [docs/demo.mp4](docs/demo.mp4) |
 | 期末簡報 | TODO：[docs/slides.pdf](docs/slides.pdf) |
-| 定稿報告 | TODO（11/26）：[docs/final-report.pdf](docs/final-report.pdf) |
+| 定稿報告 | [docs/final-report.pdf](docs/final-report.pdf)（11/26，原始稿 [docs/final-report.md](docs/final-report.md)） |
 | 提案報告 | [docs/proposal.pdf](docs/proposal.pdf) |
 
 ---
@@ -98,11 +98,11 @@ flowchart LR
 | Arduino | ① 韌體骨架（PR #8）、② 倒數／LCD／失誤燈／蜂鳴器（PR #12）、③ 方向鈕＋點矩陣（PR #18）、⑤ 按鈕：常閉大按鈕＋RGB 燈條、TAP／HOLD 判題（PR #26），都在 Mega 上實機測過、接伺服器跑過端到端 | ④ 同步鎖 → ⑥ 拔線 → ⑦ 全部模組一起接 → ⑧ 結尾 → ⑨ 摩斯碼 |
 | 樹莓派 | ① 伺服器骨架（PR #10）、② 遊戲迴圈：倒數、`STATE`、失誤、`GAME_OVER`（PR #11）；實機部署（PR #17）；協定 v0.4：Unity 送 `START`／`RESET`、尖刺球冷卻、`features.finale`（PR #22）；③ 地圖與平台：隨機地圖、`MAP`／`POS`、方向鈕移動平台（PR #23）；出題：開局送 `CFG`、按鈕解開＋平台停在出口才進 `SYNC`（PR #25）；④ 同步鎖：`POT`／`LEVER` 轉送、對準 1.5 秒 → `DEFUSE`（PR #27） | ⑤ 拔線、結尾、勝利 → ⑥ 開機自動啟動 |
 | 硬體 | 零件表、供電、接線表（PR #19）；RGB 燈條改共陽（PR #26） | 炸彈盒：量尺寸重畫開孔 → 紙板版 → 正式版 |
-| VR | Unity 專案建立、接收 `STATE` 同步倒數（PR #20，Windows 本機用假 Arduino 測過） | TODO（VR 負責人補上） |
+| VR | Unity 專案建立、接收 `STATE` 同步倒數（PR #20）；桌面版 Start／Reset 面板：送 `START`／`RESET`、等 `ACK` 逾時重送、重設前提示插回線和鑰匙（PR #29）；11/26 和 Quest 3S、樹莓派、Mega 實機聯測，倒數同步與開局／重設都正常（`v0.1`） | 接收 `MAP`／`POS`，建立 8×8 密室和移動平台 → 尖刺球碰撞、牆上線索與拔線表 → 同步鎖門的指針與拉桿、結尾拉桿 → 頭盔內用手把操作的開局／重設 → 完整通關 |
 
 | 里程碑 | 日期 | 條件 |
 |---|---|---|
-| `v0.1` | 11/26 | 端到端打通：開局握手 → 倒數 → 實體 TM1637 和 VR 同步顯示秒數 |
+| `v0.1` ✅ | 11/26 | 端到端打通：開局握手 → 倒數 → 實體 TM1637 和 VR 同步顯示秒數（11/26 實機聯測完成） |
 | `v0.5` | 12/3 | 判斷點：關掉摩斯碼和結尾，一局能從頭玩到尾，點矩陣／同步鎖／按鈕／拔線在實體硬體上可解，連玩 3 局不斷線 |
 | `v0.9` | 12/13 | 整合測試完成、demo 影片 |
 | `v1.0-submission` | 12/14 18:00 前 | 繳交版本 |
@@ -126,7 +126,7 @@ flowchart LR
 |---|---|
 | Unity | 6000.6.0f1（`unity/CrossDefuseVR/ProjectSettings/ProjectVersion.txt`） |
 | VR SDK | XR Interaction Toolkit 3.6.0、OpenXR 1.18.0、Meta OpenXR 2.6.1（`unity/CrossDefuseVR/Packages/manifest.json`） |
-| Meta Quest Link（PC 端） | TODO |
+| Meta Horizon Link（PC 端） | 1.115.0（Settings → General → OpenXR Runtime 設成 Meta Horizon Link） |
 | Raspberry Pi OS | 課程映像 2026-09-15（Debian 13 Trixie，64-bit） |
 | Python | 3.10 以上（樹莓派上是 3.13.5）；套件見 `rpi-server/requirements.txt` |
 | Arduino IDE | 2.3.10；library 和版本見 [arduino/README.md](arduino/README.md) |
@@ -188,16 +188,20 @@ INFO    game   PC 已連上
 1. Unity Hub → **Add project from disk** → 選 `unity/CrossDefuseVR/`（Unity 6000.6.0f1）。
 2. 開啟 `Assets/_Project/Scenes/Main.unity`。
 3. 在 `CountdownText` 的 **Server Countdown → Server Address** 填樹莓派 IP：`172.20.10.14`（伺服器在同一台 PC 上時填 `127.0.0.1`）。只能填 IPv4 位址，不能填 `rpi-01.local`。
-4. TODO（VR 負責人補上）：頭盔進入 Quest Link 模式。
-5. 按 **Play**。等待 `STATE` 時畫面顯示 `--:--`，連上後顯示 `05:00`。
+4. 頭盔連上 PC（Air Link）：
+    1. PC 開啟 **Meta Horizon Link** 並登入，確認 **Settings → General → OpenXR Runtime** 是 Meta Horizon Link；**Project Settings → XR Plug-in Management** 的桌面（Windows／Standalone）分頁已勾選 **OpenXR**。
+    2. PC 和頭盔連同一個網路（要連得到樹莓派，所以 demo 時是同一個手機熱點；畫面卡頓時改用 Link 線）。
+    3. 戴上頭盔，按右手把的 **Meta 鍵** → 狀態列開啟快速設定 → **Link** → 打開 **Use Air Link** → 選這台 PC。
+    4. 第一次連線按 **Pair**，核對頭盔和 PC 上的配對碼，在 PC 按 **Confirm**，再回頭盔按 **Launch**；看到 Link 的介面就是連上了。
+5. 先啟動伺服器，再按 **Play**。等待 `STATE` 時畫面顯示 `--:--`，連上後顯示 `05:00`；轉頭時視角會跟著動。
 
 ### 6. 開始一局
 
 1. 確認 LCD 第 1 行是 `CROSS DEFUSE`（`IDLE`），5 條線都插著、鑰匙在 OFF 並放在小門裡。
-2. 在 Unity 按「開始」：Unity 送 `START`，樹莓派開局，TM1637 和 VR 一起從 05:00 往下數。
-3. 結束後照[一局怎麼玩](#一局怎麼玩)的「每局結束」把鑰匙和線放回去，再按「重設」或「再玩一局」。
+2. 在 Unity 的 Start／Reset 面板按 **Start**：Unity 送 `START`，樹莓派開局，TM1637 和 VR 一起從 05:00 往下數。
+3. 結束後照[一局怎麼玩](#一局怎麼玩)的「每局結束」把鑰匙和線放回去，再按 **Reset** 或 **Start**（進過拔線階段的局，Unity 會先跳出提示，確認線和鑰匙都放回去才送出）。
 
-> Unity 還沒改成 v0.4 之前，開局先用假 Unity 送：伺服器照常啟動，在假 Unity 打 `start`（送 `START`）；或伺服器加 `--debug`，用 `fake_unity.py --remote` 打 `start`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。
+> 測試時也可以不用 Unity 開局：伺服器加 `--debug`，用 `fake_unity.py --remote` 當遙控器打 `start`／`reset`（見 [rpi-server/README.md](rpi-server/README.md)「開局」）。熱點上不要開不加 `--remote` 的 `fake_unity.py`，它會跟 Unity 搶連線。
 
 ## 測試
 
@@ -262,8 +266,9 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤
 | `feature/rpi-sync` | 樹莓派 ④ 同步鎖：`POT`／`LEVER` 轉送與判定 | 已合併（PR #27） |
 | `feature/rpi-stages`、`rpi-deploy` | 樹莓派 ⑤ 拔線、結尾、勝利，⑥ 開機自動啟動 | 預計 |
 | `feature/rpi-kws` | MAX78000 語音控制平台（選做） | 預計 |
-| `feature/unity-setup` | Unity 專案建立、接收 `STATE` 同步倒數 | PR #20 |
-| `feature/vr-…` | VR 端各功能 | TODO（VR 負責人補上） |
+| `feature/unity-setup` | Unity 專案建立、接收 `STATE` 同步倒數 | 已合併（PR #20） |
+| `feature/vr-start-reset` | Unity 桌面版 Start／Reset 面板（`START`／`RESET`、逾時重送、重設前提示） | 已合併（PR #29） |
+| `feature/vr-…` | VR 端之後的功能（密室與平台、尖刺球、線索、同步鎖門與拉桿、拔線表、結尾拉桿） | 預計 |
 | `feature/discord-notify` | GitHub 動態通知到 Discord | 已合併（PR #3） |
 | `docs/…` | 協定（`docs/protocol-v0.3`、`docs/protocol-v0.4`）、合併規則、開發日誌（`docs/dev-log`，每週日合併一次）、定稿報告等 | — |
 
@@ -295,10 +300,11 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤
 | 用途 | 工具 |
 |---|---|
 | 輔助整理課程規定、發想玩法與謎題、撰寫提案與定稿報告初稿 | Claude（Anthropic） |
-| 產生提案的預期完成示意圖 | Canva AI 圖像生成 |
+| 產生提案與定稿報告的預期完成示意圖 | Canva AI 圖像生成 |
 | 輔助規劃 repo 結構、Git 協作流程、通訊協定與文件 | Claude（Anthropic） |
 | 輔助撰寫 Arduino 韌體、樹莓派伺服器、測試程式的初稿與除錯 | Claude（Anthropic） |
-| TODO（VR 端使用的 AI 工具與用途） | |
+| 輔助撰寫 Unity 的 Start／Reset 面板與 UDP 指令收送、確認回覆與逾時重送，並用本機伺服器和假 Arduino 驗證開局、重設與倒數（PR #29） | OpenAI Codex |
+| 輔助審查 Unity 的 PR（UDP 收包、Wi-Fi 斷線後重連、封包行尾 `\r`、協定對照） | Claude（Anthropic） |
 
 AI 產出的程式和文件都經組員閱讀、修改，並在實機或測試中跑過後才合併。
 
