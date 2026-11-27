@@ -37,7 +37,11 @@
 #endif
 #endif
 #ifndef ENABLE_WIRES
-#define ENABLE_WIRES 0   // ⑥ 拔線 5 條
+#if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
+#define ENABLE_WIRES 1   // ⑥ 拔線 5 條（DEFUSE 時第一條被拔的線判對錯）
+#else
+#define ENABLE_WIRES 0   // Uno：拔線和方向鈕、按鈕共用腳位，要測拔線時改 1、把 ENABLE_DPAD 和 ENABLE_STRIKE_LEDS 改 0
+#endif
 #endif
 #ifndef ENABLE_FINALE
 #define ENABLE_FINALE 0   // ⑧ 結尾：開蓋伺服馬達（MG90S）＋面板上的拆彈鑰匙開關（只認 FINAL 中 OFF→ON；只支援 Mega）
@@ -55,6 +59,7 @@
 
 // ---------- 輸入 ----------
 #define DEBOUNCE_MS       20    // 按鈕防彈跳
+#define WIRE_DEBOUNCE_MS  50    // 拔線防彈跳：杜邦線拔出來的瞬間會接觸好幾下，比按鈕久一點
 #define POT_SEND_DELTA    2     // 同步鎖旋鈕變化超過幾（0–100）才送 POT（PROTOCOL 4.6）
 #define POT_MIN_INTERVAL_MS 20   // 兩次 POT 之間至少隔幾 ms（旋鈕接觸不良、讀值亂跳時不會塞滿 Serial）
 #ifndef SYNC_POT_REVERSE
