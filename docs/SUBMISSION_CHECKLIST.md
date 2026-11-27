@@ -30,6 +30,7 @@
 ## Git
 
 - [ ] `dev` 已合併進 `main`
+- [ ] repo 的預設分支已改回 `main`（Settings → General → Default branch）
 - [ ] `main` 已打上 `v1.0-submission` 標籤並推上 GitHub（`git push origin v1.0-submission`）
 - [ ] 助教有權限看到 repo（設為 public，或已把助教加為 collaborator）
 - [ ] 繳交的 repo 連結正確

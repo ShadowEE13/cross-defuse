@@ -27,6 +27,8 @@ ExportedObj/
 *.csproj
 *.unityproj
 *.sln
+*.slnx
+.vsconfig
 *.suo
 *.tmp
 *.user
@@ -56,6 +58,7 @@ __pycache__/
 .venv/
 venv/
 *.log
+.pytest_cache/
 
 # 實際設定檔（含序列埠、網路設定），只 commit config.example.yaml
 rpi-server/config.yaml

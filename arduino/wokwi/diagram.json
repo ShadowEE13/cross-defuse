@@ -1,0 +1,614 @@
+{
+  "version": 1,
+  "author": "Cross Defuse",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-arduino-mega",
+      "id": "mega",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-max7219-matrix",
+      "id": "matrix1",
+      "top": -260,
+      "left": -40,
+      "attrs": {
+        "chain": "1"
+      }
+    },
+    {
+      "type": "wokwi-tm1637-7segment",
+      "id": "tm1",
+      "top": -230,
+      "left": 150,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-lcd1602",
+      "id": "lcd1",
+      "top": -280,
+      "left": 330,
+      "attrs": {
+        "pins": "i2c"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_up",
+      "top": -90,
+      "left": -330,
+      "attrs": {
+        "color": "blue",
+        "key": "ArrowUp",
+        "label": "UP"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_down",
+      "top": 10,
+      "left": -330,
+      "attrs": {
+        "color": "blue",
+        "key": "ArrowDown",
+        "label": "DOWN"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_left",
+      "top": -40,
+      "left": -400,
+      "attrs": {
+        "color": "blue",
+        "key": "ArrowLeft",
+        "label": "LEFT"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_right",
+      "top": -40,
+      "left": -260,
+      "attrs": {
+        "color": "blue",
+        "key": "ArrowRight",
+        "label": "RIGHT"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_big",
+      "top": -140,
+      "left": -150,
+      "attrs": {
+        "color": "red",
+        "key": " ",
+        "label": "BIG"
+      }
+    },
+    {
+      "type": "wokwi-rgb-led",
+      "id": "rgb1",
+      "top": -150,
+      "left": -60,
+      "attrs": {
+        "common": "anode"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_morse",
+      "top": -150,
+      "left": 560,
+      "attrs": {
+        "color": "yellow"
+      }
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "pot_morse",
+      "top": -60,
+      "left": 560,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_send",
+      "top": 30,
+      "left": 560,
+      "attrs": {
+        "color": "yellow",
+        "key": "Enter",
+        "label": "SEND"
+      }
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "pot_sync",
+      "top": 120,
+      "left": 560,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "servo1",
+      "top": 230,
+      "left": 520,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": -160,
+      "left": 470,
+      "attrs": {
+        "volume": "0.1"
+      }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "wire1",
+      "top": 250,
+      "left": 60,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "wire2",
+      "top": 250,
+      "left": 120,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "wire3",
+      "top": 250,
+      "left": 180,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "wire4",
+      "top": 250,
+      "left": 240,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "wire5",
+      "top": 250,
+      "left": 300,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_strike1",
+      "top": -230,
+      "left": 330,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_strike2",
+      "top": -230,
+      "left": 370,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_strike3",
+      "top": -230,
+      "left": 410,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-servo",
+      "id": "servo_lid",
+      "top": 230,
+      "left": 760,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_final",
+      "top": 120,
+      "left": 760,
+      "attrs": {
+        "color": "red",
+        "key": "f",
+        "label": "DEFUSE"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "btn_up:1.l",
+      "mega:23",
+      "blue",
+      []
+    ],
+    [
+      "btn_up:2.l",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn_down:1.l",
+      "mega:25",
+      "blue",
+      []
+    ],
+    [
+      "btn_down:2.l",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn_left:1.l",
+      "mega:27",
+      "blue",
+      []
+    ],
+    [
+      "btn_left:2.l",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn_right:1.l",
+      "mega:29",
+      "blue",
+      []
+    ],
+    [
+      "btn_right:2.l",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "btn_big:1.l",
+      "mega:33",
+      "red",
+      []
+    ],
+    [
+      "btn_big:2.l",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "rgb1:R",
+      "mega:8",
+      "red",
+      []
+    ],
+    [
+      "rgb1:G",
+      "mega:9",
+      "green",
+      []
+    ],
+    [
+      "rgb1:B",
+      "mega:10",
+      "blue",
+      []
+    ],
+    [
+      "rgb1:COM",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "led_morse:A",
+      "mega:12",
+      "yellow",
+      []
+    ],
+    [
+      "led_morse:C",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "pot_morse:SIG",
+      "mega:A0",
+      "orange",
+      []
+    ],
+    [
+      "pot_morse:VCC",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "pot_morse:GND",
+      "mega:GND.2",
+      "black",
+      []
+    ],
+    [
+      "btn_send:1.l",
+      "mega:31",
+      "yellow",
+      []
+    ],
+    [
+      "btn_send:2.l",
+      "mega:GND.4",
+      "black",
+      []
+    ],
+    [
+      "pot_sync:SIG",
+      "mega:A1",
+      "orange",
+      []
+    ],
+    [
+      "pot_sync:VCC",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "pot_sync:GND",
+      "mega:GND.2",
+      "black",
+      []
+    ],
+    [
+      "servo1:PWM",
+      "mega:5",
+      "orange",
+      []
+    ],
+    [
+      "servo1:V+",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "servo1:GND",
+      "mega:GND.3",
+      "black",
+      []
+    ],
+    [
+      "bz1:2",
+      "mega:11",
+      "purple",
+      []
+    ],
+    [
+      "bz1:1",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "wire1:2",
+      "mega:22",
+      "red",
+      []
+    ],
+    [
+      "wire1:1",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "wire2:2",
+      "mega:24",
+      "yellow",
+      []
+    ],
+    [
+      "wire2:1",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "wire3:2",
+      "mega:26",
+      "green",
+      []
+    ],
+    [
+      "wire3:1",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "wire4:2",
+      "mega:28",
+      "blue",
+      []
+    ],
+    [
+      "wire4:1",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "wire5:2",
+      "mega:30",
+      "gray",
+      []
+    ],
+    [
+      "wire5:1",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "matrix1:DIN",
+      "mega:49",
+      "green",
+      []
+    ],
+    [
+      "matrix1:CLK",
+      "mega:53",
+      "cyan",
+      []
+    ],
+    [
+      "matrix1:CS",
+      "mega:51",
+      "gold",
+      []
+    ],
+    [
+      "matrix1:V+",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "matrix1:GND",
+      "mega:GND.4",
+      "black",
+      []
+    ],
+    [
+      "tm1:CLK",
+      "mega:2",
+      "cyan",
+      []
+    ],
+    [
+      "tm1:DIO",
+      "mega:3",
+      "green",
+      []
+    ],
+    [
+      "tm1:VCC",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "tm1:GND",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "lcd1:SDA",
+      "mega:20",
+      "green",
+      []
+    ],
+    [
+      "lcd1:SCL",
+      "mega:21",
+      "cyan",
+      []
+    ],
+    [
+      "lcd1:VCC",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "lcd1:GND",
+      "mega:GND.1",
+      "black",
+      []
+    ],
+    [
+      "led_strike1:A",
+      "mega:32",
+      "red",
+      []
+    ],
+    [
+      "led_strike1:C",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "led_strike2:A",
+      "mega:34",
+      "red",
+      []
+    ],
+    [
+      "led_strike2:C",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "led_strike3:A",
+      "mega:36",
+      "red",
+      []
+    ],
+    [
+      "led_strike3:C",
+      "mega:GND.5",
+      "black",
+      []
+    ],
+    [
+      "servo_lid:PWM",
+      "mega:4",
+      "orange",
+      []
+    ],
+    [
+      "servo_lid:V+",
+      "mega:5V",
+      "red",
+      []
+    ],
+    [
+      "servo_lid:GND",
+      "mega:GND.3",
+      "black",
+      []
+    ],
+    [
+      "btn_final:1.l",
+      "mega:35",
+      "red",
+      []
+    ],
+    [
+      "btn_final:2.l",
+      "mega:GND.4",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}
