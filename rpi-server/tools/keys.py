@@ -7,7 +7,9 @@
     pot <0–100>     POT,<值>（假 Arduino 的同步鎖旋鈕）
     lever <0–100>   LEVER,<值>（假 Unity 的 VR 拉桿）
     aim             對準這局的目標：假 Arduino 送旋鈕目標的 POT、假 Unity 送拉桿目標的 LEVER
-                    （目標從收到的 CFG,SYNC 來，見 SyncTargets）
+                    （目標從收到的 CFG,SYNC 來，見 Answers）
+    cut <1–5>       假 Arduino：拔第幾條線（紅黃綠藍白），照 CFG,WIRES 判對錯，
+                    送 SOLVED,<自動編號>,WIRES 或 FAIL,<自動編號>,WIRES（跟真的 Arduino 一樣由它判）
     其他任何文字    原封不動送出（可以手打 seq 測重送：FAIL,1,BUTTON 打兩次）
 
 MapView：收到 MAP、POS 時在終端機畫出地圖（@＝平台）。
@@ -26,10 +28,12 @@ class Keys:
 
     def __init__(self, extra: dict[str, str] | None = None, seq_start: int = 1,
                  unity_start: bool = False,
-                 dynamic: dict[str, Callable[[], str | None]] | None = None) -> None:
+                 dynamic: dict[str, Callable[[], str | None]] | None = None,
+                 cut: Callable[[int], str | None] | None = None) -> None:
         self._seq = itertools.count(seq_start)
         self._extra = extra or {}
         self._dynamic = dynamic or {}  # 每次打都重新算的快捷鍵（例如 aim）；回傳 None＝不送
+        self._cut = cut  # cut N：回傳 SOLVED／FAIL（None＝不送）；只有假 Arduino 有
         self.unity_start = unity_start
 
     @property
@@ -38,8 +42,9 @@ class Keys:
             start = "start／reset＝送 START／RESET（自動編 seq）"
         else:
             start = "start／reset＝DEBUG,START／DEBUG,RESET（伺服器要 --debug）"
+        cut = "cut N＝拔第 N 條線（照 CFG,WIRES 判對錯）；" if self._cut else ""
         return (start + "；fail X、solved X 自動編 seq；pot N／lever N；aim＝對準同步鎖目標；"
-                "其他文字直接送出；q 結束")
+                + cut + "其他文字直接送出；q 結束")
 
     def translate(self, text: str) -> str | None:
         """把打的字換成要送的一行；回傳 None 時不送（例如 aim 還不知道目標）。"""
@@ -57,6 +62,12 @@ class Keys:
             return f"{parts[0].upper()},{next(self._seq)},{parts[1].upper()}"
         if len(parts) == 2 and parts[0].lower() in ("pot", "lever"):
             return f"{parts[0].upper()},{parts[1]}"
+        if self._cut and len(parts) == 2 and parts[0].lower() == "cut":
+            if not (parts[1].isdigit() and 1 <= int(parts[1]) <= 5):
+                print("[cut] 線號是 1–5（紅、黃、綠、藍、白）")
+                return None
+            cmd = self._cut(int(parts[1]))
+            return None if cmd is None else f"{cmd},{next(self._seq)},WIRES"
         return text
 
 
@@ -79,26 +90,37 @@ class StateFilter:
         return True
 
 
-class SyncTargets:
-    """記住這局 CFG,SYNC 的目標，給 aim 快捷鍵用（PROTOCOL 4.2、4.6）。
+class Answers:
+    """記住這局 CFG 裡的答案，給 aim、cut 快捷鍵用（PROTOCOL 4.2）。
 
-    CFG,SYNC,<旋鈕目標>,<拉桿目標> 的刻度是 1–8，換成 0–100 是 目標 × 100 / 9（四捨五入）。
+    - CFG,SYNC,<旋鈕目標>,<拉桿目標>：刻度 1–8，換成 0–100 是 目標 × 100 / 9（四捨五入）（4.6）
+    - CFG,WIRES,<正確線號 1–5>：cut N 用來判對錯（真的 Arduino 也是自己判，只回報結果）
     收到 STAGE,IDLE 時清掉。
     """
 
     def __init__(self) -> None:
         self.knob: int | None = None
         self.lever: int | None = None
+        self.wire: int | None = None
 
     def feed(self, line: str) -> None:
         parts = line.strip().split(",")
-        if parts[:2] == ["CFG", "SYNC"] and len(parts) == 4:
-            try:
+        try:
+            if parts[:2] == ["CFG", "SYNC"] and len(parts) == 4:
                 self.knob, self.lever = int(parts[2]), int(parts[3])
-            except ValueError:
-                pass
-        elif parts[:2] == ["STAGE", "IDLE"]:
-            self.knob = self.lever = None
+            elif parts[:2] == ["CFG", "WIRES"] and len(parts) == 3:
+                self.wire = int(parts[2])
+            elif parts[:2] == ["STAGE", "IDLE"]:
+                self.knob = self.lever = self.wire = None
+        except ValueError:
+            pass
+
+    def cut(self, n: int) -> str | None:
+        """拔第 n 條線：對了回傳 SOLVED、錯了 FAIL；還沒收到 CFG,WIRES 時回傳 None（不送）。"""
+        if self.wire is None:
+            print("[cut] 還沒收到這局的 CFG,WIRES，不知道正確的線")
+            return None
+        return "SOLVED" if n == self.wire else "FAIL"
 
     @staticmethod
     def to_value(step: int) -> int:

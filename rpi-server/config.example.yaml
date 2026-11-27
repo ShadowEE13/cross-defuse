@@ -26,7 +26,7 @@ features:
                            # 12/3 判斷點落後就一直關著。PROTOCOL 第 3 節
   platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）或 voice（MAX78000 語音，KW，選做）
   finale: false            # 結尾（拔對線 → UNLOCK → FINAL → 轉鑰匙）。false：拔對線直接 GAME_OVER,WIN,DEFUSED
-                           # 開發期間先關，結尾（⑤、Arduino ⑧）做好再改 true；PROTOCOL 第 3 節
+                           # 開發期間先關，Arduino ⑧（開蓋、鑰匙）做好再改 true；PROTOCOL 第 3 節
 
 trap:
   cooldown_ms: 2000        # FAIL,TRAP 算一次失誤後，這段時間內再收到不算（保險；Unity 自己有約 2 秒無敵）

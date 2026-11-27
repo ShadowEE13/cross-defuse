@@ -16,6 +16,8 @@
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
     pot <0–100>     POT,<值>（同步鎖旋鈕），例如 pot 33
     aim             旋鈕對準這局的旋鈕目標（從收到的 CFG,SYNC 算）
+    cut <1–5>       拔第 N 條線（紅黃綠藍白）：照收到的 CFG,WIRES 判，送 SOLVED／FAIL,<自動編號>,WIRES
+                    （伺服器只在 DEFUSE 算；結尾開著時接著 solved FINAL＝鑰匙轉到 ON）
     其他任何文字    原封不動送出，例如 POT,50、FAIL,1,BUTTON（手打 seq 可以測重送）
     q               結束
 """
@@ -27,7 +29,7 @@ import socket
 import sys
 import threading
 
-from keys import Keys, MapView, StateFilter, SyncTargets  # 同一個資料夾的 tools/keys.py
+from keys import Answers, Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
 
 SHORTCUTS = {"w": "DIR,UP", "a": "DIR,LEFT", "s": "DIR,DOWN", "d": "DIR,RIGHT"}
 
@@ -36,10 +38,14 @@ class FakeArduino:
     def __init__(self, port: int, show_state: bool) -> None:
         self.states = StateFilter(show_state)
         self.view = MapView()
-        self.targets = SyncTargets()
+        self.targets = Answers()
         self.conn: socket.socket | None = None
         self.lock = threading.Lock()
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if sys.platform != "win32":
+            # Linux（樹莓派）：關掉後 1 分鐘內重開也綁得到 7000（不然會 Address already in use）。
+            # Windows 不設：那邊的 SO_REUSEADDR 會讓兩支同時綁同一個 port
+            self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.srv.bind(("127.0.0.1", port))
         self.srv.listen(1)
         print(f"[fake_arduino] 等伺服器連進來：socket://127.0.0.1:{port}")
@@ -102,7 +108,8 @@ def main() -> None:
 
     fake = FakeArduino(args.port, args.show_state)
     threading.Thread(target=fake.accept_loop, daemon=True).start()
-    keys = Keys(SHORTCUTS, dynamic={"aim": lambda: fake.targets.aim("POT")})  # aim：旋鈕對準旋鈕目標
+    keys = Keys(SHORTCUTS, dynamic={"aim": lambda: fake.targets.aim("POT")},  # aim：旋鈕對準旋鈕目標
+                cut=fake.targets.cut)  # cut N：拔第 N 條線，照 CFG,WIRES 判
     print("[fake_arduino] w/a/s/d＝方向鈕；" + keys.help)
     for text in sys.stdin:
         text = text.strip()
