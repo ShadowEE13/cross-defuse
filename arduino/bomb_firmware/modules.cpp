@@ -24,6 +24,9 @@
 #if ENABLE_SYNC
 #include "sync_lock.h"
 #endif
+#if ENABLE_WIRES
+#include "wires.h"
+#endif
 // 之後的模組照同樣方式在這裡 include
 
 // ---------------- 慢的輸出：一輪 loop 一次（見 modules.h）----------------
@@ -86,6 +89,9 @@ void modulesBegin() {
 #if ENABLE_SYNC
   syncBegin();
 #endif
+#if ENABLE_WIRES
+  wiresBegin();
+#endif
 }
 
 void modulesUpdate(uint32_t now, bool rxBusy) {
@@ -99,6 +105,9 @@ void modulesUpdate(uint32_t now, bool rxBusy) {
 #endif
 #if ENABLE_SYNC
   syncUpdate(now);     // 同步鎖旋鈕 → POT、LEVER → SG90：analogRead 約 0.1 ms、寫伺服馬達很快，不佔慢輸出的機會
+#endif
+#if ENABLE_WIRES
+  wiresUpdate(now);    // 拔線：5 次 digitalRead，不佔慢輸出的機會
 #endif
 #if ENABLE_HEARTBEAT
   heartbeatUpdate(now);

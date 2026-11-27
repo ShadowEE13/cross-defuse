@@ -14,6 +14,7 @@
 #include "Servo.h"
 #include "matrix_frame.h"
 #include "sync_lock.h"
+#include "wires.h"
 
 MockSerial Serial;
 namespace mock {
@@ -21,6 +22,10 @@ uint32_t now_ms = 0;
 uint8_t pin_mode[64];
 uint8_t pin_value[64];
 uint16_t analog_value[64];
+uint8_t pin_ext[64] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                       0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 uint16_t tone_freq = 0;
 uint32_t tone_calls = 0;
 std::string tm_text;
@@ -83,7 +88,16 @@ static std::string withoutPot(const std::string &out) {
   return r;
 }
 
+#if ENABLE_WIRES
+static const uint8_t WIRE_PIN[5] = {PIN_WIRE_1, PIN_WIRE_2, PIN_WIRE_3, PIN_WIRE_4, PIN_WIRE_5};
+// 第 n 條線（1–5）插著＝腳位接 GND（LOW）、拔掉＝INPUT_PULLUP 拉到 HIGH
+static void plugWire(uint8_t n, bool in) { mock::pin_ext[WIRE_PIN[n - 1]] = in ? LOW : HIGH; }
+#endif
+
 static void boot() {
+#if ENABLE_WIRES
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);   // 平常 5 條都插著
+#endif
   Serial.in.clear();
   Serial.out.clear();
   Serial.wire.clear();
@@ -267,7 +281,7 @@ static void test_send_events() {
 static void test_debounce() {
   DebouncedInput b;
   mock::now_ms = 0;
-  b.begin(22);
+  b.begin(40);   // 沒接東西的腳（INPUT_PULLUP＝HIGH）
   CHECK(!b.isLow());
   // 按下時彈跳 3 次，之後穩定 LOW
   b.feedRaw(LOW, 100);  CHECK(!b.fell());
@@ -1384,6 +1398,144 @@ static void test_matrix_recover() {
 }
 #endif  // ENABLE_MATRIX
 
+#if ENABLE_WIRES
+// ================= ⑥ 拔線 =================
+static std::string pullWire(uint8_t n, bool in = false, uint32_t ms = 100) {   // 拔掉（或插回）第 n 條，跑 ms 毫秒
+  Serial.out.clear();
+  plugWire(n, in);
+  runUntil(millis() + ms);
+  return withoutPot(Serial.out);
+}
+static void wiresRound(const char *modules = "MODULES,13", const char *cfg = "CFG,WIRES,2") {
+  send(modules);
+  send("CFG,SERIAL,4827");
+  if (cfg) send(cfg);
+  sendAt(millis() + 5, "GAME_START,300");
+  runUntil(millis() + 100);
+}
+static void lcdSettle() { runUntil(millis() + 300); }
+
+static void test_wires() {
+  char line[LCD_COLS + 1];
+  formatWireHint(line, 0x01);
+  CHECK(std::string(line) == "PLUG IN R       ");
+  formatWireHint(line, 0x1F);
+  CHECK(std::string(line) == "PLUG IN RYGBW   ");
+  formatWireHint(line, 0x0A);
+  CHECK(std::string(line) == "PLUG IN YB      ");
+
+  boot();
+  runUntil(100);
+  CHECK(wiresMissingMask() == 0);
+  CHECK(send("DUMP").find(",wires=11111,") != std::string::npos);
+  // IDLE：拔線不送、LCD 照常
+  CHECK(pullWire(3) == "");
+  CHECK(wiresMissingMask() == 0x04 && send("DUMP").find(",wires=11011,") != std::string::npos);
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "CROSS DEFUSE    ");
+  // 開局時有線沒插：EXPLORE 第 1 行提示，插回去就恢復
+  wiresRound();
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "PLUG IN G       ");
+  CHECK(pullWire(5) == "");                        // EXPLORE 拔線不算
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "PLUG IN GW      ");
+  pullWire(3, true);
+  pullWire(5, true);
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "FIND THE CLUES  ");
+  // SYNC 拔線不算（LCD 照樣是拉桿目標）
+  send("CFG,SYNC,3,6");
+  send("STAGE,SYNC");
+  CHECK(pullWire(1) == "");
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "LEVER TARGET 6  ");
+  pullWire(1, true);
+  // DEFUSE：接觸一下（比防彈跳短）不算
+  send("STAGE,DEFUSE");
+  lcdSettle();
+  CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
+  plugWire(2, false);
+  runUntil(millis() + WIRE_DEBOUNCE_MS - 15);
+  plugWire(2, true);
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out) == "");
+  // 拔對 → SOLVED,<seq>,WIRES（只送一次），之後再拔別條也不送
+  std::string o = pullWire(2);
+  CHECK(o.rfind("SOLVED,", 0) == 0 && o.find(",WIRES\r\n") != std::string::npos && count(o, "\n") == 1);
+  CHECK(pullWire(4) == "");
+  CHECK(pullWire(2, true) == "" && pullWire(2) == "");
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+  send("GAME_OVER,WIN,DEFUSED");
+
+  // 新的一局解鎖；拔錯 → FAIL,<seq>,WIRES，之後鎖住
+  wiresRound();
+  send("STAGE,DEFUSE");
+  o = pullWire(5);
+  CHECK(o.rfind("FAIL,", 0) == 0 && o.find(",WIRES\r\n") != std::string::npos && count(o, "\n") == 1);
+  CHECK(pullWire(2) == "");
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+  send("GAME_OVER,LOSE,WIRE");
+
+  // 進 DEFUSE 前就拔掉的線（答案那條）：進 DEFUSE 後不算「被拔掉」；接著拔別條 → FAIL
+  wiresRound();
+  pullWire(2);
+  send("STAGE,DEFUSE");
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out) == "");
+  o = pullWire(1);
+  CHECK(o.rfind("FAIL,", 0) == 0);
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+
+  // 插回去再拔（DEFUSE 中）：算數
+  wiresRound();
+  pullWire(2);
+  send("STAGE,DEFUSE");
+  pullWire(2, true);
+  o = pullWire(2);
+  CHECK(o.rfind("SOLVED,", 0) == 0);
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+
+  // 同一輪拔兩條：只送一行
+  wiresRound();
+  send("STAGE,DEFUSE");
+  plugWire(4, false);
+  plugWire(2, false);
+  runUntil(millis() + 100);
+  CHECK(count(withoutPot(Serial.out), "\n") == 1);
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+
+  // 沒啟用 WIRES、沒收到 CFG,WIRES、solved_mask 已經有 WIRES（bit 3）：都不算
+  wiresRound("MODULES,5");
+  send("STAGE,DEFUSE");
+  CHECK(pullWire(2) == "");
+  plugWire(2, true);
+  wiresRound("MODULES,13", nullptr);
+  G.cfgMask &= (uint8_t)~CFG_WIRES;                // 上一局的 CFG,WIRES 還在：這裡模擬這局還沒收到
+  send("STAGE,DEFUSE");
+  CHECK(pullWire(2) == "");
+  plugWire(2, true);
+  wiresRound();
+  send("STATE,200,0,12,DEFUSE,1,0");
+  CHECK(pullWire(2) == "");
+  plugWire(2, true);
+
+  // RESET（STAGE,IDLE）也解鎖：Arduino 重開後樹莓派補送 STATE 直接帶來 DEFUSE 也算
+  wiresRound();
+  send("STAGE,DEFUSE");
+  pullWire(3);
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+  send("STAGE,IDLE");
+  runUntil(millis() + 100);
+  send("STATE,200,0,4,DEFUSE,1,0");
+  o = pullWire(2);
+  CHECK(o.rfind("SOLVED,", 0) == 0);
+  for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);
+  send("STAGE,IDLE");
+  runUntil(millis() + 100);
+}
+#endif
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -1411,6 +1563,9 @@ int main() {
 #endif
 #if ENABLE_COUNTDOWN
   test_tm_refresh();
+#endif
+#if ENABLE_WIRES
+  test_wires();
 #endif
 #if ENABLE_SYNC
   test_sync();

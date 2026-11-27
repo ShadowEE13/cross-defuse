@@ -76,3 +76,14 @@ void formatLcdLine1(char *out, const GameState &g, const char *exploreText) {
       break;
   }
 }
+
+void formatWireHint(char *out, uint8_t missing) {
+  static const char COLORS[5] = {'R', 'Y', 'G', 'B', 'W'};   // 線 1–5：紅黃綠藍白
+  char buf[LCD_COLS + 1] = "PLUG IN ";
+  uint8_t n = 8;
+  for (uint8_t i = 0; i < 5; ++i) {
+    if (missing & (1 << i)) buf[n++] = COLORS[i];
+  }
+  buf[n] = '\0';
+  padCopy(out, buf);
+}

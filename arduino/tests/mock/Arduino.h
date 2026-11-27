@@ -33,6 +33,8 @@ extern uint32_t now_ms;
 extern uint8_t pin_mode[64];
 extern uint8_t pin_value[64];
 extern uint16_t analog_value[64];
+// 外面接的東西把腳位固定在 LOW／HIGH（例如拔線插著＝接 GND）：0xFF＝沒有，照 pin_value（INPUT_PULLUP 時是 HIGH）
+extern uint8_t pin_ext[64];
 // 模擬「慢的輸出花掉的時間」：開了 cost_on 之後，假的 LCD／TM1637 每次寫入會把估計的耗時加進 busy_us，
 // micros()／millis() 會跟著往前走。平常的測試不開（時間只由測試自己控制）。
 extern bool cost_on;
@@ -48,7 +50,7 @@ extern size_t frame_len;
 inline uint32_t micros() { return mock::now_ms * 1000UL + mock::busy_us; }
 inline uint32_t millis() { return micros() / 1000UL; }
 inline void pinMode(uint8_t p, uint8_t m) { mock::pin_mode[p] = m; if (m == INPUT_PULLUP) mock::pin_value[p] = HIGH; }
-inline int digitalRead(uint8_t p) { return mock::pin_value[p]; }
+inline int digitalRead(uint8_t p) { return mock::pin_ext[p] != 0xFF ? mock::pin_ext[p] : mock::pin_value[p]; }
 inline void digitalWrite(uint8_t p, uint8_t v) {
   if ((int)p == mock::frame_cs) {
     if (v == LOW && mock::pin_value[p] != LOW) mock::frame_len = 0;   // 一個 frame 開始

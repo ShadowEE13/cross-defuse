@@ -60,7 +60,7 @@ uint16_t lastSeq();
 #define MOD_NAME_BUTTON F("BUTTON")
 #define MOD_NAME_MORSE  F("MORSE")
 #define MOD_NAME_WIRES  F("WIRES")
-#define MOD_NAME_FINAL  F("FINAL")   // 拆彈按鈕（PROTOCOL 3.2）
+#define MOD_NAME_FINAL  F("FINAL")   // 拆彈鑰匙開關（PROTOCOL 3.2）
 #define DIR_NAME_UP     F("UP")
 #define DIR_NAME_DOWN   F("DOWN")
 #define DIR_NAME_LEFT   F("LEFT")
