@@ -38,14 +38,41 @@ extern uint16_t analog_value[64];
 extern bool cost_on;
 extern uint32_t busy_us;
 inline void spend(uint32_t us) { if (cost_on) busy_us += us; }
+// shiftOut() 的 frame（見下面 shiftOut）
+extern int frame_cs;                                            // -1＝沒有
+extern void (*frame_handler)(const uint8_t *bytes, size_t n);
+extern uint8_t frame_buf[16];
+extern size_t frame_len;
 }
 
 inline uint32_t micros() { return mock::now_ms * 1000UL + mock::busy_us; }
 inline uint32_t millis() { return micros() / 1000UL; }
 inline void pinMode(uint8_t p, uint8_t m) { mock::pin_mode[p] = m; if (m == INPUT_PULLUP) mock::pin_value[p] = HIGH; }
 inline int digitalRead(uint8_t p) { return mock::pin_value[p]; }
-inline void digitalWrite(uint8_t p, uint8_t v) { mock::pin_value[p] = v; }
+inline void digitalWrite(uint8_t p, uint8_t v) {
+  if ((int)p == mock::frame_cs) {
+    if (v == LOW && mock::pin_value[p] != LOW) mock::frame_len = 0;   // 一個 frame 開始
+    if (v == HIGH && mock::pin_value[p] == LOW && mock::frame_handler) mock::frame_handler(mock::frame_buf, mock::frame_len);
+  }
+  mock::pin_value[p] = v;
+}
 inline int analogRead(uint8_t p) { return mock::analog_value[p]; }
+inline void noInterrupts() {}
+inline void interrupts() {}
+
+// ---- shiftOut()：把送出的位元組收集起來，frame_cs 那支腳從 LOW 變 HIGH 時整批交給 frame_handler ----
+// （假的 LedControl 用來模擬 MAX7219 收到的暫存器寫入；每個位元組算 100 µs）
+#define MSBFIRST 1
+#define LSBFIRST 0
+inline void shiftOut(uint8_t, uint8_t, uint8_t order, uint8_t val) {
+  if (order != MSBFIRST) {   // 這個專案只用 MSBFIRST；用錯就記成反過來的值，測試會抓到
+    uint8_t r = 0;
+    for (int i = 0; i < 8; ++i) r = (uint8_t)(r | (((val >> i) & 1) << (7 - i)));
+    val = r;
+  }
+  if (mock::frame_len < sizeof(mock::frame_buf)) mock::frame_buf[mock::frame_len++] = val;
+  mock::spend(100);
+}
 
 class MockSerial {
  public:

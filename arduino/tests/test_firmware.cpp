@@ -11,7 +11,9 @@
 #include "TM1637Display.h"
 #include "LiquidCrystal_I2C.h"
 #include "LedControl.h"
+#include "Servo.h"
 #include "matrix_frame.h"
+#include "sync_lock.h"
 
 MockSerial Serial;
 namespace mock {
@@ -32,6 +34,22 @@ uint8_t mx_rows[8];
 uint32_t mx_writes = 0;
 bool mx_awake = false;
 int mx_intensity = -1;
+bool mx_test = false;
+int mx_decode = 0;
+int mx_scanlimit = 7;
+uint32_t mx_bad_frames = 0;
+uint32_t mx_test_writes = 0;
+int frame_cs = -1;
+void (*frame_handler)(const uint8_t *, size_t) = nullptr;
+uint8_t frame_buf[16];
+size_t frame_len = 0;
+uint16_t servo_us[64];
+uint16_t servo_attach_us[64];
+uint16_t servo_cmd_us[64];
+uint32_t servo_writes = 0;
+uint32_t servo_attaches = 0;
+uint32_t servo_bad_detach = 0;
+bool tm_on = false;
 }
 
 static int failures = 0, checks = 0;
@@ -52,6 +70,19 @@ static std::string send(const std::string &line, const char *eol = "\n") {
   return Serial.out;
 }
 
+// ④ 起進 SYNC 時 Arduino 會先送一次 POT：只看其他輸出的測試用這個濾掉 POT 那幾行
+static std::string withoutPot(const std::string &out) {
+  std::string r;
+  size_t p = 0;
+  while (p < out.size()) {
+    size_t e = out.find('\n', p);
+    e = (e == std::string::npos) ? out.size() : e + 1;
+    if (out.compare(p, 4, "POT,") != 0) r += out.substr(p, e - p);
+    p = e;
+  }
+  return r;
+}
+
 static void boot() {
   Serial.in.clear();
   Serial.out.clear();
@@ -66,6 +97,13 @@ static void boot() {
 static void test_boot_and_hello() {
   boot();
   CHECK(Serial.out == "HELLO\r\n");                 // 開機主動送 HELLO
+  // 沒開的模組的伺服馬達訊號線固定 LOW（浮空的話 SG90／MG90S 會亂轉）
+#if !ENABLE_FINALE && defined(PIN_LID_SERVO)
+  CHECK(mock::pin_mode[PIN_LID_SERVO] == OUTPUT && mock::pin_value[PIN_LID_SERVO] == LOW);
+#endif
+#if !ENABLE_SYNC
+  CHECK(mock::pin_mode[PIN_SERVO] == OUTPUT && mock::pin_value[PIN_SERVO] == LOW);
+#endif
   CHECK(send("HELLO") == "ACK,HELLO\r\n");
   CHECK(send("HELLO", "\r\n") == "ACK,HELLO\r\n");  // \r\n 也可以
   CHECK(send("") == "");                            // 空行忽略
@@ -143,10 +181,8 @@ static void test_cfg_and_map() {
   CHECK(send("MAP,9,8,.") != "");
   CHECK(send("POS,3,2") == "" && G.posX == 3 && G.posY == 2);
   CHECK(send("POS,4,2") != "");                     // 4×3 地圖外
-  CHECK(send("TRAP,2,0,3000") == "" && G.trapX == 2 && G.trapY == 0 && G.trapMs == 3000);
-  CHECK(send("TRAP,2,0") != "");               // v0.3：要帶挑戰時間
-  CHECK(send("TRAP,7,7,3000") != "");
-  CHECK(send("TRAP,2,0,0") != "");
+  // v0.4 刪掉了 TRAP（尖刺球挑戰開始）：④ 起韌體不認得，回 ERR（樹莓派不會送）
+  CHECK(send("TRAP,2,0,3000") == "ERR,TRAP,2,0,3000\r\n");
 }
 
 static void test_game_flow() {
@@ -180,7 +216,7 @@ static void test_game_flow() {
   CHECK(send("STATE,286,1,1,EXPLORE,3") != "");    // 少一欄
   CHECK(send("STATE,286,1,1,PLAY,3,5") != "");     // 不認得的階段
   CHECK(send("STRIKE,2") == "" && G.strikes == 2);
-  CHECK(send("STAGE,SYNC") == "" && G.stage == Stage::SYNC);
+  CHECK(withoutPot(send("STAGE,SYNC")) == "" && G.stage == Stage::SYNC);   // 進 SYNC 時同步鎖會先送一次 POT
   CHECK(send("STAGE,FOO") != "");
   CHECK(send("LEVER,66") == "" && G.lever == 66);
   CHECK(send("LEVER,101") != "");
@@ -196,17 +232,12 @@ static void test_game_flow() {
   CHECK(d.rfind("DUMP,board=", 0) == 0 && d.find("stage=OVER") != std::string::npos);
 }
 
-static void test_trap_and_endgame() {
+static void test_endgame() {
   boot();
   send(MAP88);
   mock::now_ms = 1000;
   send("GAME_START,300");
-  send("POS,1,6");
-  mock::now_ms = 2000;
-  CHECK(send("TRAP,1,6,3000") == "");
-  CHECK(G.trapActive(2000) && G.trapActive(4999) && !G.trapActive(5000));
-  send("POS,1,7");                                   // 被碰到、退回上一格：挑戰結束
-  CHECK(!G.trapActive(2500));
+  CHECK(send("POS,1,1") == "" && G.cellAt(1, 1) == 'T');   // v0.4：平台可以停在尖刺球格，Arduino 不用特別處理
 
   CHECK(send("STAGE,UNLOCK") == "" && G.stage == Stage::UNLOCK);
   CHECK(G.timerRunning());
@@ -957,8 +988,8 @@ static void test_button() {
   CHECK(rgbColor() == '-');
   bigButton(false);
   runUntil(millis() + 50);
-  CHECK(Serial.out.empty());
-  CHECK(holdButton(200) == 'W' && Serial.out.find("SOLVED,") == 0);
+  CHECK(withoutPot(Serial.out).empty());   // 進 SYNC 時同步鎖會送 POT，按鈕什麼都不送
+  CHECK(holdButton(200) == 'W' && withoutPot(Serial.out).find("SOLVED,") == 0);
 
   // 按住時換階段：這一下作廢，燈熄
   newRound("CFG,BUTTON,TAP,W,3");
@@ -970,7 +1001,7 @@ static void test_button() {
   CHECK(rgbColor() == '-');
   bigButton(false);
   runUntil(millis() + 50);
-  CHECK(Serial.out.empty());
+  CHECK(withoutPot(Serial.out).empty());   // 進 SYNC 時同步鎖會送 POT，按鈕什麼都不送
 
   // 按住時失效又恢復（SYNC → EXPLORE）：那一下還是作廢，放開不送
   newRound("CFG,BUTTON,TAP,W,3");
@@ -982,8 +1013,8 @@ static void test_button() {
   CHECK(rgbColor() == '-');
   bigButton(false);
   runUntil(millis() + 50);
-  CHECK(Serial.out.empty());
-  CHECK(holdButton(200) == 'W' && Serial.out.find("SOLVED,") == 0);
+  CHECK(withoutPot(Serial.out).empty());   // 進 SYNC 時同步鎖會送 POT，按鈕什麼都不送
+  CHECK(holdButton(200) == 'W' && withoutPot(Serial.out).find("SOLVED,") == 0);
 
   // 按住時 RESET（STAGE,IDLE）：一樣作廢
   newRound("CFG,BUTTON,HOLD,B,4");
@@ -994,7 +1025,7 @@ static void test_button() {
   CHECK(rgbColor() == '-');
   bigButton(false);
   runUntil(millis() + 50);
-  CHECK(Serial.out.empty());
+  CHECK(withoutPot(Serial.out).empty());   // 進 SYNC 時同步鎖會送 POT，按鈕什麼都不送
 
   // Arduino 重開後依 STATE 的 solved_mask 鎖回去
   newRound("CFG,BUTTON,TAP,R,1");
@@ -1024,13 +1055,342 @@ static void test_button() {
 }
 #endif  // ENABLE_BUTTON
 
+
+#if ENABLE_COUNTDOWN
+// ================= ④ TM1637 定期重寫（電源軌掉電後恢復） =================
+static void test_tm_refresh() {
+  boot();
+  runUntil(300);
+  CHECK(mock::tm_text == "----" && mock::tm_on);
+  // IDLE：數字不會變，掉電後只能靠定期重寫
+  sendAt(1000, "STATE,300,0,0,IDLE,0,0");
+  runUntil(1100);
+  CHECK(mock::tm_text == "05:00");
+  mock::tmGlitch();
+  CHECK(mock::tm_text == "" && !mock::tm_on);
+  uint32_t g = millis();
+  bool back = false, oneSlot = true;
+  while (millis() < g + TM1637_REFRESH_MS + 100) {
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes, m = mock::mx_writes;
+    mock::now_ms += 5;
+    loop();
+    if ((mock::tm_writes != t) + (mock::lcd_writes != l) + (mock::mx_writes != m) > 1) oneSlot = false;
+    if (mock::tm_writes - t > 1) oneSlot = false;   // 一輪還是只寫一位
+    if (!back && mock::tm_text == "05:00" && mock::tm_on) back = true;
+  }
+  CHECK(back && oneSlot);
+  // 倒數中：分鐘那兩位一分鐘才變一次，掉電後也要在 TM1637_REFRESH_MS 內回來
+  sendAt(millis() + 5, "GAME_START,300");
+  runUntil(millis() + 1500);
+  mock::tmGlitch();
+  runUntil(millis() + TM1637_REFRESH_MS + 100);
+  uint8_t d[4];
+  toMMSS(G.secondsLeft(millis()), d);
+  char want[6] = {(char)('0' + d[0]), (char)('0' + d[1]), ':', (char)('0' + d[2]), (char)('0' + d[3]), 0};
+  CHECK(mock::tm_text == want && mock::tm_on);
+  // 平常定期重寫不會讓畫面變：一直看到的都是應該顯示的秒數
+  bool ok = true;
+  uint32_t end = millis() + 2 * TM1637_REFRESH_MS, w0 = mock::tm_writes;
+  while (millis() < end) {
+    mock::now_ms += 5;
+    loop();
+    for (int i = 0; i < 4; ++i) if (mock::tm_segs[i] == 0) ok = false;   // 沒有哪一位被清掉
+  }
+  CHECK(ok && mock::tm_on);
+  // 寫入次數：每秒換秒的那 1～2 位，加上每 TM1637_REFRESH_MS 重寫 4 位
+  uint32_t w = mock::tm_writes - w0;
+  CHECK(w >= 8 && w <= 2 * TM1637_REFRESH_MS / 1000 * 2 + 2 * 4 + 4);
+  send("STAGE,IDLE");
+}
+#endif
+
+#if ENABLE_SYNC
+// ================= ④ 同步鎖 =================
+static uint16_t servoUs() { return mock::servo_us[PIN_SERVO]; }    // 現在送的脈波（0＝停送）
+static uint16_t servoCmd() { return mock::servo_cmd_us[PIN_SERVO]; } // 最後送到的位置（停送後指針停在這裡）
+static uint16_t usFor(uint8_t v) {   // 0–100 → 脈波寬度（和 sync_lock.cpp 同一個公式，另外寫一次對照）
+  long a = SYNC_SERVO_US_0, b = SYNC_SERVO_US_9, d = (b - a) * (long)v;
+  d = d >= 0 ? (d + 50) / 100 : (d - 50) / 100;
+  return (uint16_t)(a + d);
+}
+static uint8_t potOf(uint16_t raw) {   // 旋鈕穩定在 raw 時應該送的 POT
+  uint8_t p = (uint8_t)(((uint32_t)raw * 100UL + 511UL) / 1023UL);
+  return SYNC_POT_REVERSE ? (uint8_t)(100 - p) : p;
+}
+// 把同步鎖旋鈕轉到 raw，跑 ms 毫秒讓平滑值跟上；回傳這段時間韌體的輸出
+static std::string turnSyncKnob(uint16_t raw, uint32_t ms = 300) {
+  Serial.out.clear();
+  mock::analog_value[PIN_SYNC_POT] = raw;
+  runUntil(mock::now_ms + ms);
+  return Serial.out;
+}
+static std::string potLine(uint8_t v) { return "POT," + std::to_string(v) + "\r\n"; }
+
+static void test_sync() {
+  mock::analog_value[PIN_SYNC_POT] = 512;
+  boot();
+  // 開機：attach 那一刻就在刻度 0（先寫好位置再 attach），指針不會先跳到中間
+  CHECK(mock::servo_attach_us[PIN_SERVO] == usFor(0));
+  CHECK(servoUs() == usFor(0) && syncServoValue() == 0 && syncServoActive());
+  CHECK(usFor(100) == SYNC_SERVO_US_9 && usFor(50) == (SYNC_SERVO_US_0 + SYNC_SERVO_US_9 + 1) / 2);
+  runUntil(100);
+  send("MODULES,13");
+  send("CFG,SERIAL,6386");
+  CHECK(send("CFG,SYNC,8,3") == "");           // 旋鈕目標 8、拉桿目標 3
+  // IDLE／EXPLORE：轉旋鈕不送 POT、LEVER 不轉 SG90
+  CHECK(turnSyncKnob(900).find("POT") == std::string::npos);
+  sendAt(200, "GAME_START,300");
+  CHECK(turnSyncKnob(100).find("POT") == std::string::npos);
+  CHECK(turnSyncKnob(900).find("POT") == std::string::npos);
+  CHECK(send("LEVER,66") == "" && servoCmd() == usFor(0));
+
+  // 進 SYNC：先送一次目前值（只送一次）
+  std::string o = send("STAGE,SYNC");
+  CHECK(o == potLine(potOf(900)));
+  runUntil(mock::now_ms + 400);
+  CHECK(mock::lcd_rows[0] == "LEVER TARGET 3  ");   // CFG,SYNC 的第 2 個數字＝拉桿目標
+  CHECK(Serial.out == potLine(potOf(900)));      // 停著不動：之後不再送
+  // 變化 2 以內不送、超過 2 才送（PROTOCOL 4.6）
+  CHECK(potOf(921) == (SYNC_POT_REVERSE ? potOf(900) - 2 : potOf(900) + 2));
+  CHECK(turnSyncKnob(921) == "");
+  CHECK(turnSyncKnob(900) == "");
+  CHECK(turnSyncKnob(931) == potLine(potOf(931)));   // 差 3：送
+  // 大幅轉動：轉的途中送好幾次，最後一次是停下來的位置；每次都是 0–100 的整數
+  // （停下來的位置和最後送的值最多差 2：變化不超過 2 就不送，樹莓派的容許誤差是 ±5.6）
+  for (uint16_t raw : {102, 1023, 0, 512}) {
+    o = turnSyncKnob(raw);
+    CHECK(count(o, "POT,") >= 2);
+    size_t at = o.rfind("POT,");
+    long last = at == std::string::npos ? -100 : atol(o.c_str() + at + 4);
+    CHECK(last >= 0 && last <= 100 && labs(last - (long)potOf(raw)) <= POT_SEND_DELTA);
+    CHECK(o.find("POT,-") == std::string::npos);
+  }
+  CHECK(turnSyncKnob(512) == "");                // 停著不動：不再送
+
+  // LEVER → SG90：刻度 = 值 × 9 / 100（0 → 0°、50 → 90°、100 → 180°）
+  CHECK(send("LEVER,66") == "" && servoCmd() == usFor(66) && syncServoValue() == 66);
+  CHECK(send("LEVER,0") == "" && servoCmd() == usFor(0));
+  CHECK(send("LEVER,100") == "" && servoCmd() == SYNC_SERVO_US_9);
+  CHECK(send("LEVER,33") == "" && servoCmd() == usFor(33));
+  uint32_t w = mock::servo_writes;
+  send("LEVER,33");                              // 一樣的值：不重寫
+  CHECK(mock::servo_writes == w);
+  CHECK(send("LEVER,101") == "ERR,LEVER,101\r\n" && servoCmd() == usFor(33));
+  CHECK(send("LEVER,-1") == "ERR,LEVER,-1\r\n");
+  CHECK(send("LEVER,3.5") == "ERR,LEVER,3.5\r\n");
+
+  // 樹莓派重新握手：它的 POT 快取是空的，補送一次
+  CHECK(send("HELLO") == "ACK,HELLO\r\n" + potLine(potOf(512)));
+  // 一直收到 SYNC 的 STATE：不重送
+  CHECK(send("STATE,250,0,1,SYNC,1,0") == "");
+  std::string d = send("DUMP");
+  CHECK(d.find(",pot=" + std::to_string(potOf(512)) + ",servo=33,") != std::string::npos);
+
+  // 樹莓派判定解除 → STAGE,DEFUSE（不送 SOLVED,SYNC）：旋鈕不再送、SG90 停在最後的位置
+  CHECK(send("STATE,249,0,5,DEFUSE,1,0") == "");
+  CHECK(turnSyncKnob(1000) == "");
+  CHECK(send("LEVER,80") == "" && servoCmd() == usFor(33));
+  runUntil(mock::now_ms + 400);
+  CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
+  // RESET（STAGE,IDLE）：SG90 歸零
+  CHECK(send("STAGE,IDLE") == "" && servoCmd() == usFor(0));
+  CHECK(turnSyncKnob(300) == "");
+  // 下一局：GAME_START 歸零，進 SYNC 又先送一次
+  send("CFG,SYNC,2,7");
+  sendAt(mock::now_ms + 10, "GAME_START,300");
+  CHECK(send("STAGE,SYNC") == potLine(potOf(300)));
+  CHECK(send("LEVER,90") == "" && servoCmd() == usFor(90));
+  runUntil(mock::now_ms + 400);
+  CHECK(mock::lcd_rows[0] == "LEVER TARGET 7  ");
+  // SYNC 中直接開新局（從 OVER 直接 START 的情況）：GAME_START 歸零
+  send("GAME_OVER,LOSE,TIME");
+  CHECK(servoCmd() == usFor(90));                 // OVER：停在最後的位置
+  sendAt(mock::now_ms + 10, "GAME_START,300");
+  CHECK(servoCmd() == usFor(0));
+  // 同一輪收到 STAGE,SYNC 和 LEVER（樹莓派進 SYNC 後馬上轉送 Unity 的 LEVER）
+  Serial.out.clear();
+  Serial.in += "STAGE,SYNC\nLEVER,45\n";
+  mock::now_ms += 5;
+  loop();
+  CHECK(Serial.out == potLine(potOf(300)) && servoCmd() == usFor(45));
+
+  // SYNC 中 Arduino 重開：開機在刻度 0；樹莓派補送整局後 STATE 帶來 SYNC → 先送一次 POT；LEVER 再轉過去
+  mock::analog_value[PIN_SYNC_POT] = 700;
+  boot();
+  CHECK(Serial.out == "HELLO\r\n" && servoCmd() == usFor(0) && mock::servo_attach_us[PIN_SERVO] == usFor(0));
+  send("MODULES,13");
+  send("CFG,SYNC,8,3");
+  CHECK(send("STATE,200,0,1,SYNC,1,0") == potLine(potOf(700)));
+  CHECK(send("STATE,199,0,1,SYNC,1,0") == "");
+  CHECK(send("LEVER,40") == "" && servoCmd() == usFor(40));
+  send("STAGE,IDLE");
+
+  // ---- SG90 停下來 1 秒後停送脈波（SYNC_SERVO_HOLD_MS） ----
+#if SYNC_SERVO_HOLD_MS > 0
+  uint32_t bad0 = mock::servo_bad_detach;
+  send("MODULES,13");
+  send("CFG,SYNC,8,3");
+  send("STATE,198,0,1,SYNC,1,0");                 // 回到 SYNC（會先送一次 POT）
+  send("LEVER,60");
+  uint32_t movedAt = millis();
+  CHECK(servoUs() == usFor(60) && syncServoActive());
+  runUntil(movedAt + SYNC_SERVO_HOLD_MS - 20);
+  CHECK(servoUs() == usFor(60) && syncServoActive());   // 還在轉：照常送
+  runUntil(movedAt + SYNC_SERVO_HOLD_MS + 20);
+  CHECK(servoUs() == 0 && !syncServoActive());           // 停送：不嗡嗡叫、不吃電流
+  CHECK(mock::pin_mode[PIN_SERVO] == OUTPUT && mock::pin_value[PIN_SERVO] == LOW);   // 訊號線固定 LOW、不浮空
+  CHECK(servoCmd() == usFor(60) && syncServoValue() == 60);   // 指針停在原位
+  d = send("DUMP");
+  CHECK(d.find(",servo=60,pulse=0,") != std::string::npos);
+  // 一樣的 LEVER：不用重新送
+  uint32_t att = mock::servo_attaches;
+  send("LEVER,60");
+  CHECK(mock::servo_attaches == att && servoUs() == 0);
+  // 新的值：馬上重新送脈波，第一個脈波就是新位置（不會先跳到別的地方）
+  send("LEVER,20");
+  CHECK(mock::servo_attaches == att + 1 && mock::servo_attach_us[PIN_SERVO] == usFor(20) && servoUs() == usFor(20));
+  // 時間到的那一刻脈波正好送到一半（腳位 HIGH）：等它變回 LOW 才停，不然腳位會卡在 HIGH
+  movedAt = millis();
+  runUntil(movedAt + SYNC_SERVO_HOLD_MS - 10);
+  mock::pin_value[PIN_SERVO] = HIGH;
+  runUntil(movedAt + SYNC_SERVO_HOLD_MS + 30);
+  CHECK(syncServoActive() && servoUs() == usFor(20));
+  mock::pin_value[PIN_SERVO] = LOW;
+  mock::now_ms += 5;
+  loop();
+  CHECK(!syncServoActive() && servoUs() == 0);
+  CHECK(mock::servo_bad_detach == bad0);
+  // 回到 IDLE：轉回刻度 0（重新送脈波），1 秒後又停
+  send("STAGE,IDLE");
+  CHECK(syncServoActive() && servoUs() == usFor(0));
+  runUntil(millis() + SYNC_SERVO_HOLD_MS + 20);
+  CHECK(!syncServoActive() && servoCmd() == usFor(0));
+  // IDLE 一直待著：不會每一輪重新送
+  att = mock::servo_attaches;
+  runUntil(millis() + 3000);
+  CHECK(mock::servo_attaches == att && !syncServoActive());
+  // 開機 1 秒後也會停送
+  boot();
+  CHECK(syncServoActive());
+  runUntil(SYNC_SERVO_HOLD_MS + 20);
+  CHECK(!syncServoActive() && servoCmd() == usFor(0));
+#endif
+
+  // ---- 旋鈕接觸不良（讀值亂跳）：兩次 POT 之間至少隔 POT_MIN_INTERVAL_MS ----
+  send("MODULES,13");
+  send("CFG,SYNC,8,3");
+  send("STATE,197,0,1,SYNC,1,0");
+  Serial.out.clear();
+  uint32_t seed = 12345, t0 = millis();
+  while (millis() < t0 + 1000) {
+    seed = seed * 1103515245u + 12345u;
+    mock::analog_value[PIN_SYNC_POT] = (uint16_t)((seed >> 16) % 1024);
+    mock::now_ms += 1;
+    loop();
+  }
+  size_t n = count(Serial.out, "POT,");
+  CHECK(n >= 5 && n <= 1000 / POT_MIN_INTERVAL_MS + 1);
+  // 接好之後照常：停下來的值會送出去（和最後送的差不到 3）
+  o = turnSyncKnob(700, 400);
+  size_t at = Serial.out.rfind("POT,");
+  long last = at == std::string::npos ? -100 : atol(Serial.out.c_str() + at + 4);
+  CHECK(labs(last - (long)potOf(700)) <= POT_SEND_DELTA || o.empty());
+  CHECK(turnSyncKnob(700) == "");
+  send("STAGE,IDLE");
+}
+#endif  // ENABLE_SYNC
+
+#if ENABLE_MATRIX
+// ================= ④ 點矩陣斷電／接觸不良後自動恢復 =================
+static bool matrixVisibleIs(uint32_t now) {
+  uint8_t logical[8], expect[8];
+  matrixFrame(G, now, logical);
+  matrixTransform(logical, MATRIX_ROTATION, MATRIX_FLIP, expect);
+  for (int r = 0; r < 8; ++r) {
+    if (mock::mxVisible(r) != expect[r]) return false;
+  }
+  return true;
+}
+
+static void test_matrix_recover() {
+  boot();
+  runUntil(300);
+  CHECK(mock::mxHealthy(MATRIX_INTENSITY));
+  sendAt(1000, MAP88);
+  sendAt(1005, "POS,3,7");
+  sendAt(1010, "GAME_START,300");
+  runUntil(1100);
+  CHECK(matrixVisibleIs(millis()));
+  // 電源閃一下：停在測試模式（整片全亮）、設定和內容都亂掉
+  mock::mxGlitch();
+  CHECK(mock::mxVisible(0) == 0xFF && !matrixVisibleIs(millis()));
+  uint32_t glitchAt = millis();
+  uint32_t bad0 = mock::mx_bad_frames;
+  // 最多等 MATRIX_REFRESH_MS（再加幾輪 loop）就恢復；期間 TM1637、點矩陣、LCD 一輪還是只有一個能寫
+  bool recovered = false, oneSlot = true;
+  uint32_t recoveredAt = 0;
+  while (millis() < glitchAt + MATRIX_REFRESH_MS + 200) {
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes, m = mock::mx_writes;
+    mock::now_ms += 5;
+    loop();
+    if ((mock::tm_writes != t) + (mock::lcd_writes != l) + (mock::mx_writes != m) > 1) oneSlot = false;
+    if (!recovered && mock::mxHealthy(MATRIX_INTENSITY) && matrixVisibleIs(millis())) {
+      recovered = true;
+      recoveredAt = millis();
+    }
+  }
+  CHECK(oneSlot);
+  CHECK(recovered && recoveredAt - glitchAt <= MATRIX_REFRESH_MS + 50);
+  CHECK(mock::mxHealthy(MATRIX_INTENSITY) && matrixVisibleIs(millis()));
+  CHECK(mock::mx_bad_frames == bad0);            // 自己送的暫存器 frame 都是剛好 2 個位元組
+  // 平常每 MATRIX_REFRESH_MS 才重送一次設定（不會每輪都送）
+  uint32_t n0 = mock::mx_test_writes, t0 = millis();
+  runUntil(t0 + 10 * MATRIX_REFRESH_MS);
+  uint32_t n = mock::mx_test_writes - n0;
+  CHECK(n >= 9 && n <= 10);
+  CHECK(matrixVisibleIs(millis()));
+  // 重送設定不會讓畫面閃：正常的時候重送前後顯示的內容一樣
+  // （設定值和原本一樣、內容照原樣重寫；這裡檢查重送那幾輪每一輪看到的都是應該顯示的）
+  uint32_t next = millis() + MATRIX_REFRESH_MS + 100;
+  bool allGood = true;
+  while (millis() < next) {
+    mock::now_ms += 5;
+    loop();
+    if (mock::mx_test || !mock::mx_awake) allGood = false;
+  }
+  CHECK(allGood);
+  // LCD 一直有字要寫的時候（階段一直換），重送設定也要排在同一個慢輸出機會裡，不能和 LCD 疊在同一輪
+  uint32_t until = millis() + 3 * MATRIX_REFRESH_MS;
+  uint32_t r0 = mock::mx_test_writes;
+  bool single = true;
+  int k = 0;
+  while (millis() < until) {
+    if (millis() % 60 == 0) Serial.in += (k++ % 2) ? "STAGE,EXPLORE\n" : "STAGE,DEFUSE\n";
+    uint32_t t = mock::tm_writes, l = mock::lcd_writes, m = mock::mx_writes;
+    mock::now_ms += 5;
+    loop();
+    if ((mock::tm_writes != t) + (mock::lcd_writes != l) + (mock::mx_writes != m) > 1) single = false;
+  }
+  CHECK(single && mock::mx_test_writes - r0 >= 2);
+  CHECK(mock::mxHealthy(MATRIX_INTENSITY));
+  // IDLE（整片不畫）也一樣會恢復：開局前全亮的話 2 秒內變回全暗
+  send("STAGE,IDLE");
+  runUntil(millis() + 100);
+  mock::mxGlitch();
+  runUntil(millis() + MATRIX_REFRESH_MS + 100);
+  bool dark = mock::mxHealthy(MATRIX_INTENSITY);
+  for (int r = 0; r < 8; ++r) if (mock::mxVisible(r)) dark = false;
+  CHECK(dark);
+}
+#endif  // ENABLE_MATRIX
+
 int main() {
   test_boot_and_hello();
   test_errors();
   test_line_length();
   test_cfg_and_map();
   test_game_flow();
-  test_trap_and_endgame();
+  test_endgame();
   test_send_events();
   test_debounce();
   test_knob();
@@ -1048,6 +1408,15 @@ int main() {
 #if ENABLE_BUTTON
   test_debounce_invert();
   test_button();
+#endif
+#if ENABLE_COUNTDOWN
+  test_tm_refresh();
+#endif
+#if ENABLE_SYNC
+  test_sync();
+#endif
+#if ENABLE_MATRIX
+  test_matrix_recover();
 #endif
   std::printf("%d checks, %d failed\n", checks, failures);
   return failures ? 1 : 0;

@@ -15,6 +15,13 @@ namespace mock {
 extern std::string tm_text;
 extern uint32_t tm_writes;
 extern uint8_t tm_segs[4];
+extern bool tm_on;   // 顯示開著（library 每次 setSegments 都會送「開顯示＋亮度」）
+// 模擬電源軌掉電：TM1637 重開，顯示的內容清空、顯示關掉
+inline void tmGlitch() {
+  for (int i = 0; i < 4; ++i) tm_segs[i] = 0;
+  tm_on = false;
+  tm_text = "";
+}
 }
 class TM1637Display {
  public:
@@ -28,6 +35,7 @@ class TM1637Display {
   // 真的 library：start＋命令＋stop、start＋位址＋length 個資料＋stop、start＋亮度＋stop
   void setSegments(const uint8_t s[], uint8_t length = 4, uint8_t pos = 0) {
     for (uint8_t i = 0; i < length && pos + i < 4; ++i) mock::tm_segs[pos + i] = s[i];
+    mock::tm_on = true;
     render();
     ++mock::tm_writes;
     uint32_t bytes = 3u + length;

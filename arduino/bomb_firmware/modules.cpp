@@ -21,6 +21,9 @@
 #if ENABLE_BUTTON
 #include "button.h"
 #endif
+#if ENABLE_SYNC
+#include "sync_lock.h"
+#endif
 // 之後的模組照同樣方式在這裡 include
 
 // ---------------- 慢的輸出：一輪 loop 一次（見 modules.h）----------------
@@ -50,6 +53,15 @@ static void heartbeatUpdate(uint32_t now) {
 #endif
 
 void modulesBegin() {
+  // 沒開的模組的伺服馬達訊號線拉 LOW：浮空的話 SG90／MG90S 會收到雜訊亂轉（也會吃電源軌的電流）
+#if !ENABLE_SYNC
+  pinMode(PIN_SERVO, OUTPUT);
+  digitalWrite(PIN_SERVO, LOW);
+#endif
+#if !ENABLE_FINALE && defined(PIN_LID_SERVO)
+  pinMode(PIN_LID_SERVO, OUTPUT);
+  digitalWrite(PIN_LID_SERVO, LOW);
+#endif
 #if ENABLE_HEARTBEAT
   heartbeatBegin();
 #endif
@@ -71,6 +83,9 @@ void modulesBegin() {
 #if ENABLE_BUTTON
   buttonBegin();
 #endif
+#if ENABLE_SYNC
+  syncBegin();
+#endif
 }
 
 void modulesUpdate(uint32_t now, bool rxBusy) {
@@ -81,6 +96,9 @@ void modulesUpdate(uint32_t now, bool rxBusy) {
 #endif
 #if ENABLE_BUTTON
   buttonUpdate(now);   // 大按鈕＋RGB：只用 digitalRead／digitalWrite，不佔慢輸出的機會
+#endif
+#if ENABLE_SYNC
+  syncUpdate(now);     // 同步鎖旋鈕 → POT、LEVER → SG90：analogRead 約 0.1 ms、寫伺服馬達很快，不佔慢輸出的機會
 #endif
 #if ENABLE_HEARTBEAT
   heartbeatUpdate(now);

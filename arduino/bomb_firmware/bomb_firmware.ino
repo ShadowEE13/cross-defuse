@@ -18,6 +18,7 @@
 #include "input.h"
 #include "modules.h"
 #include "button.h"
+#include "sync_lock.h"
 
 static proto::LineReader reader;
 
@@ -61,6 +62,14 @@ static void dumpState(uint32_t now) {
   Serial.print(buttonPressed() ? 1 : 0);   // 防彈跳後按著＝1（常閉已經反過來）
   Serial.print(F(",btnpin="));
   Serial.print(buttonPinLevel());           // 腳位原始電位：常閉放著 0、按下 1，一直是 1 就是線斷了
+#endif
+#if ENABLE_SYNC
+  Serial.print(F(",pot="));
+  Serial.print(syncPotValue());             // 同步鎖旋鈕現在的值 0–100
+  Serial.print(F(",servo="));
+  Serial.print((int)syncServoValue());      // SG90 現在指著的值 0–100（-1＝還沒寫過）
+  Serial.print(F(",pulse="));
+  Serial.print(syncServoActive() ? 1 : 0);  // 1＝正在送脈波（剛轉過），0＝停下來 1 秒後停送
 #endif
   Serial.print(F(",dropped="));
   Serial.print(reader.dropped());

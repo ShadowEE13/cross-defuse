@@ -30,7 +30,7 @@ enum : uint16_t {
   EV_STAGE      = 1 << 6,   // 階段改變（STAGE，或 STATE 帶來不同的階段）
   EV_STATE      = 1 << 7,
   EV_STRIKE     = 1 << 8,   // 失誤數改變（STRIKE，或 STATE 帶來不同的失誤數）：顯示要更新
-  EV_TRAP       = 1 << 9,
+  //               1 << 9   v0.3 的 EV_TRAP（v0.4 刪掉 TRAP 訊息，④ 清掉）
   EV_GAME_OVER  = 1 << 10,
   EV_LEVER      = 1 << 11,
   EV_STRIKE_ALERT = 1 << 12, // 收到 STRIKE 指令：蜂鳴器要響（STATE 補上的失誤數不響，避免重開機後亂響）
@@ -73,9 +73,6 @@ struct GameState {
   uint8_t mapW, mapH;
   char cells[MAP_MAX * MAP_MAX + 1];
   int8_t posX, posY;
-  int8_t trapX, trapY;      // 最近一次 TRAP（尖刺球挑戰的格子）
-  uint16_t trapMs;          // 挑戰持續多久
-  uint32_t trapStartMs;     // 收到 TRAP 的 millis()
 
   uint8_t lever;            // 0–100（SYNC 階段 VR 拉桿位置）
   bool won;                 // GAME_OVER 之後才有意義
@@ -87,7 +84,6 @@ struct GameState {
   // 按鈕模組判題要用「TM1637 正在顯示的」數字，所以倒數模組和按鈕模組都用這個。
   uint16_t secondsLeft(uint32_t now) const;
   bool timerRunning() const;                 // EXPLORE～FINAL 倒數在跑
-  bool trapActive(uint32_t now) const;       // 尖刺球挑戰中（平台在挑戰的格子上、時間還沒到）
   char cellAt(uint8_t x, uint8_t y) const;
   bool enabled(uint8_t bit) const { return enabledMask & bit; }
   bool solved(uint8_t bit) const { return solvedMask & bit; }

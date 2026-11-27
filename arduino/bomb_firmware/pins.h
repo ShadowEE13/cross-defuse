@@ -40,7 +40,7 @@
 #define PIN_DPAD_RIGHT   29
 #define PIN_MORSE_SEND   31
 #define PIN_BIG_BUTTON   33
-#define PIN_FINAL_BUTTON 35   // 蓋子裡的鑰匙開關（⑧ 改名 PIN_FINAL_KEY）
+#define PIN_FINAL_BUTTON 35   // 面板上的拆彈鑰匙開關（保持型；鑰匙放在開蓋小門裡，⑧ 改名 PIN_FINAL_KEY）
 //                       37–47 空著
 #define PIN_MATRIX_DIN   49   // 49、51、53 的順序和點矩陣模組的 DIN、CS、CLK 一樣
 #define PIN_MATRIX_CS    51
@@ -98,7 +98,7 @@
 #define PIN_STRIKE_LED_1 A2
 #define PIN_STRIKE_LED_2 A3
 #define PIN_STRIKE_LED_3 12
-// 結尾（開蓋伺服、拆彈按鈕）沒有腳位可用，只在 Mega 上做
+// 結尾（開蓋伺服馬達、拆彈鑰匙開關）沒有腳位可用，只在 Mega 上做
 #define PIN_HEARTBEAT    LED_BUILTIN   // D13
 
 // ---- Uno 腳位衝突檢查 ----
@@ -118,7 +118,7 @@
 #error "Uno：失誤燈（A2、A3、D12）和摩斯、按鈕、拔線共用腳位，測那些模組時請關掉 ENABLE_STRIKE_LEDS"
 #endif
 #if ENABLE_FINALE
-#error "Uno 腳位不夠：結尾（開蓋＋拆彈按鈕）請用 Mega 或 Wokwi 測"
+#error "Uno 腳位不夠：結尾（開蓋＋拆彈鑰匙開關）請用 Mega 或 Wokwi 測"
 #endif
 #if ENABLE_MATRIX && ENABLE_HEARTBEAT
 // D13 給點矩陣 CLK，板子上的 LED 不能拿來當心跳燈

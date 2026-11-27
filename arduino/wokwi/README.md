@@ -34,6 +34,10 @@ Mega 到手之前，可以先在 [Wokwi](https://wokwi.com) 模擬器上用 Mega
 | 摩斯旋鈕、同步鎖旋鈕 | 點旋鈕後拖曳 |
 | 拔線 | 5 個滑動開關由左到右是紅、黃、綠、藍、白。中間腳接 Arduino、1 號腳接 GND：撥到 1 號腳那一邊＝線插著，撥到另一邊＝拔掉。如果方向剛好相反，把 diagram.json 裡 `wireN:1` 改成 `wireN:3` |
 
+## 同步鎖（④）在 Wokwi 上試
+
+Serial Monitor 依序打 `MODULES,13`、`CFG,SYNC,3,6`、`GAME_START,300`、`STAGE,SYNC`：馬上印出一行 `POT,<值>`，之後拖曳同步鎖旋鈕（`pot_sync`）會一直印新的 `POT`；打 `LEVER,0`、`LEVER,100`、`LEVER,67`，SG90（`servo1`）的舵臂跟著轉。模擬器的舵臂角度只是參考，實體要照 arduino/README「SG90 校正」對刻度貼紙。
+
 ## 和實體接線不同的地方
 
 - 模擬器裡所有元件都從 Mega 的 5V 供電；**實體接線時兩顆伺服馬達和點矩陣要接行動電源的 5V**（見 `hardware/README.md`）。

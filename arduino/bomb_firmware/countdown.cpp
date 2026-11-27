@@ -16,6 +16,8 @@ static TM1637Display display(PIN_TM1637_CLK, PIN_TM1637_DIO, TM1637_BIT_DELAY_US
 // 每輪只寫一位有差別的（寫一位要好幾毫秒，四位一起寫會讓 loop() 卡太久、漏收 Serial）。
 static uint8_t target_[4];
 static uint8_t shown_[4];
+static uint8_t dirty_ = 0;        // bit i＝第 i 位內容一樣也要重寫（定期重寫）
+static uint32_t lastRefresh_ = 0;
 static bool timeKnown_ = false;   // 收過 STATE／GAME_START，知道這局的秒數了（開機到那之前顯示 ----）
 static uint16_t lastTickSecond_ = 0xFFFF;
 
@@ -38,13 +40,14 @@ static void targetSeconds(uint16_t seconds) {
   target_[1] |= SEG_COLON;
 }
 
-// 有差別的位數寫一位（要拿到這一輪的慢輸出機會才寫）
+// 有差別（或該定期重寫）的位數寫一位（要拿到這一輪的慢輸出機會才寫）
 static void drawOneDigit() {
   for (uint8_t i = 0; i < 4; ++i) {
-    if (target_[i] == shown_[i]) continue;
+    if (target_[i] == shown_[i] && !(dirty_ & (1 << i))) continue;
     if (!slowOutputTake()) return;
-    display.setSegments(&target_[i], 1, i);
+    display.setSegments(&target_[i], 1, i);   // library 每次寫都會順便送亮度＋開顯示
     shown_[i] = target_[i];
+    dirty_ &= (uint8_t)~(1 << i);
     return;
   }
 }
@@ -56,6 +59,8 @@ void countdownBegin() {
   memcpy(shown_, target_, sizeof shown_);
   timeKnown_ = false;
   lastTickSecond_ = 0xFFFF;
+  dirty_ = 0;
+  lastRefresh_ = millis();
   soundBegin(PIN_BUZZER);
 }
 
@@ -97,6 +102,12 @@ void countdownUpdate(uint32_t now) {
     }
   }
 
+  // TM1637 接在電源軌上（伺服馬達也是），電壓掉一下它就會清空、關掉顯示；沒辦法讀回來確認，
+  // 所以每 TM1637_REFRESH_MS 把 4 位數照原樣重寫一次（一輪一位，和平常一樣走慢輸出）
+  if ((uint32_t)(now - lastRefresh_) >= TM1637_REFRESH_MS) {
+    dirty_ = 0x0F;
+    lastRefresh_ = now;
+  }
   drawOneDigit();
   soundUpdate(now);
 }
