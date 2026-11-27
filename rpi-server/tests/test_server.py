@@ -336,9 +336,10 @@ def test_debug_start_ignored_without_flag(running):
     assert srv.game.stage == "IDLE"
 
 
-def test_sync_lock_over_sockets():
-    """④ 同步鎖從頭到尾：走到 E、解完按鈕和摩斯 → SYNC → POT 轉給 PC 並每 200 ms 重送、
-    LEVER 轉給 Arduino（同值只轉一次）→ 兩邊對準 1.5 秒 → 兩端都收到 STAGE,DEFUSE。"""
+def test_win_over_sockets():
+    """一局從頭到尾贏：走到 E、解完按鈕和摩斯 → SYNC → POT 轉給 PC 並每 200 ms 重送、
+    LEVER 轉給 Arduino（同值只轉一次）→ 兩邊對準 1.5 秒 → 兩端都收到 STAGE,DEFUSE（④）
+    → 拔對線 → GAME_OVER,WIN,DEFUSED（⑤，結尾關掉）。"""
     srv, th, ard, pc_send, pc_recv, close = start_server(game={"move_time_ms": 50}, seed=3)
     rng = random.Random(3)
     m = mapgen.generate(rng, n_clues=2)
@@ -392,5 +393,15 @@ def test_sync_lock_over_sockets():
         assert not any(line.startswith("LEVER,") for line in ard.lines)
         assert any(b",0,7,DEFUSE," in pc_recv(True) for _ in range(20))   # 1＋2＋4
         assert srv.game.solved_mask == 7 and th.is_alive()
+
+        # ⑤ 拔對線（測試設定的 features.finale 預設關）→ 直接贏：PC 連送 3 次、Arduino 1 次
+        ard.send_raw(b"SOLVED,3,WIRES\r\n")
+        assert ard.wait_line("ACK,3") == "ACK,3"
+        assert ard.wait_line("GAME_OVER,") == "GAME_OVER,WIN,DEFUSED"
+        got = recv_until(pc_recv, b"GAME_OVER,", limit=80)
+        assert got[-1] == b"GAME_OVER,WIN,DEFUSED\n"
+        assert [pc_recv() for _ in range(2)] == [b"GAME_OVER,WIN,DEFUSED\n"] * 2
+        assert any(b",0,15,OVER," in pc_recv(True) for _ in range(20))    # 1＋2＋4＋8
+        assert th.is_alive()
     finally:
         close()

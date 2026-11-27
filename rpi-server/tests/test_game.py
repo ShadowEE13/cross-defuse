@@ -4,8 +4,8 @@ import dataclasses
 
 import pytest
 
-from crossdefuse.game import (ARDUINO, DEFUSE, EXPLORE, IDLE, OVER, PC, SYNC, Game, GameConfig,
-                              Outbound, SeqTracker)
+from crossdefuse.game import (ARDUINO, DEFUSE, EXPLORE, FINAL, IDLE, OVER, PC, SYNC, UNLOCK, Game,
+                              GameConfig, Outbound, SeqTracker)
 from crossdefuse.protocol import ProtocolError, parse_line
 
 
@@ -897,3 +897,157 @@ def test_reset_in_sync_clears_lock_state():
     g.handle(PC, msg("RESET,1001"), 3.5)
     assert g.stage == IDLE and g.latest_pot is None and g.latest_lever is None
     assert g.sync_hold_since is None and g.last_lever_sent is None
+
+
+# --- ⑤ 拔線、結尾、勝利（PROTOCOL 3.1、4.4）---------------------------------------------
+
+FINALE = GameConfig(morse=False, finale=True)
+
+
+def in_defuse(cfg=None):
+    """同步鎖剛解開、進入 DEFUSE 的一局（t = 4.5，剩 296 秒）。Arduino 下一個 seq 用 2。"""
+    g = in_sync(cfg=cfg)
+    g.handle(ARDUINO, msg(POT_ON), 3.0)
+    g.handle(PC, msg(LEVER_ON), 3.0)
+    g.tick(4.5)
+    assert g.stage == DEFUSE
+    return g
+
+
+def stage_lines(out):
+    return [(o.dest, o.line.rstrip("\n")) for o in out if o.line.startswith(("STAGE", "GAME_OVER"))]
+
+
+def test_right_wire_without_finale_wins_right_away():
+    g = in_defuse()                                                    # features.finale 預設關
+    out = g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.2)
+    assert lines(out, ARDUINO)[0] == "ACK,2"
+    assert lines(out, PC) == ["GAME_OVER,WIN,DEFUSED"] * 3              # PC 連送 3 次
+    assert lines(out, ARDUINO)[1:] == ["GAME_OVER,WIN,DEFUSED"]
+    assert g.stage == OVER and g.result == ("WIN", "DEFUSED")
+    assert g.solved_mask == 1 | 4 | 8                                  # BUTTON＋SYNC＋WIRES
+    # 倒數停在拔對線的那一刻（4.5 → 5.2：296 秒）
+    assert g.remaining_sec == 295
+    later = lines(g.tick(30.0), PC)
+    assert later == ["STATE,295,0,13,OVER,3,0"]
+
+
+def test_wrong_wire_explodes_and_is_not_a_strike():
+    g = in_defuse()
+    out = g.handle(ARDUINO, msg("FAIL,2,WIRES"), 5.0)
+    assert lines(out, PC) == ["GAME_OVER,LOSE,WIRE"] * 3
+    assert lines(out, ARDUINO) == ["ACK,2", "GAME_OVER,LOSE,WIRE"]
+    assert g.strikes == 0 and not any(o.line.startswith("STRIKE") for o in out)
+    assert g.solved_mask & 8 == 0
+
+
+@pytest.mark.parametrize("line", ["SOLVED,2,WIRES", "FAIL,2,WIRES"])
+def test_wires_before_defuse_are_ignored(line):
+    g = near_exit()                                                    # EXPLORE
+    assert g.handle(ARDUINO, msg(line), 1.0) == [Outbound(ARDUINO, "ACK,2\n")]
+    assert g.stage == EXPLORE and g.strikes == 0 and g.solved_mask == 0
+    g = in_sync()                                                      # SYNC
+    assert lines(g.handle(ARDUINO, msg(line), 3.0)) == [(ARDUINO, "ACK,2")]
+    assert g.stage == SYNC
+
+
+def test_wires_from_pc_only_acks():
+    g = in_defuse()
+    assert lines(g.handle(PC, msg("SOLVED,1001,WIRES"), 5.0)) == [(PC, "ACK,1001")]
+    assert g.stage == DEFUSE
+
+
+def test_resent_wires_seq_only_acks():
+    g = in_defuse(FINALE)
+    g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.0)
+    assert lines(g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.1)) == [(ARDUINO, "ACK,2")]
+    assert g.stage == UNLOCK
+
+
+def test_finale_on_goes_unlock_final_then_win():
+    g = in_defuse(FINALE)
+    out = g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.0)
+    assert stage_lines(out) == [(PC, "STAGE,UNLOCK"), (ARDUINO, "STAGE,UNLOCK")]
+    assert g.stage == UNLOCK and g.solved_mask == 13
+    g.tick(10.0)
+    assert g.remaining_sec == 290                                      # 倒數照跑
+    out = g.handle(PC, msg("SOLVED,1001,UNLOCK"), 10.0)                 # VR 拉下拉桿
+    assert lines(out, PC)[0] == "ACK,1001"
+    assert stage_lines(out) == [(PC, "STAGE,FINAL"), (ARDUINO, "STAGE,FINAL")]
+    assert g.stage == FINAL
+    out = g.handle(ARDUINO, msg("SOLVED,3,FINAL"), 20.0)               # 鑰匙 OFF → ON
+    assert lines(out, ARDUINO) == ["ACK,3", "GAME_OVER,WIN,DEFUSED"]
+    assert lines(out, PC) == ["GAME_OVER,WIN,DEFUSED"] * 3
+    assert g.stage == OVER and g.remaining_sec == 280                  # 鑰匙轉到 ON 才停
+    assert lines(g.tick(40.0), PC) == ["STATE,280,0,13,OVER,3,0"]
+
+
+def test_finale_steps_only_count_in_their_own_stage():
+    g = in_defuse(FINALE)
+    assert stage_lines(g.handle(ARDUINO, msg("SOLVED,2,FINAL"), 5.0)) == []   # DEFUSE 轉鑰匙
+    assert stage_lines(g.handle(PC, msg("SOLVED,1001,UNLOCK"), 5.0)) == []    # DEFUSE 拉拉桿
+    g.handle(ARDUINO, msg("SOLVED,3,WIRES"), 5.1)
+    assert g.stage == UNLOCK
+    assert stage_lines(g.handle(ARDUINO, msg("SOLVED,4,FINAL"), 5.2)) == []   # UNLOCK 轉鑰匙
+    assert stage_lines(g.handle(ARDUINO, msg("FAIL,5,WIRES"), 5.3)) == []     # 再拔一條：忽略
+    assert stage_lines(g.handle(ARDUINO, msg("SOLVED,6,UNLOCK"), 5.4)) == []  # 拉桿只收 PC
+    assert g.stage == UNLOCK
+    g.handle(PC, msg("SOLVED,1002,UNLOCK"), 5.5)
+    assert g.stage == FINAL
+    assert stage_lines(g.handle(PC, msg("SOLVED,1003,UNLOCK"), 5.6)) == []    # FINAL 再拉一次
+    assert stage_lines(g.handle(PC, msg("SOLVED,1004,FINAL"), 5.7)) == []     # 鑰匙只收 Arduino
+    assert g.stage == FINAL and g.strikes == 0
+
+
+def test_without_finale_unlock_and_final_never_count():
+    g = in_defuse()
+    assert stage_lines(g.handle(PC, msg("SOLVED,1001,UNLOCK"), 5.0)) == []
+    assert stage_lines(g.handle(ARDUINO, msg("SOLVED,2,FINAL"), 5.0)) == []
+    assert g.stage == DEFUSE
+
+
+def test_unlock_from_previous_round_only_acks():
+    g = in_defuse(FINALE)
+    g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.0)
+    assert lines(g.handle(PC, msg(f"SOLVED,{START_SEQ - 1},UNLOCK"), 5.1)) == [
+        (PC, f"ACK,{START_SEQ - 1}")]
+    assert g.stage == UNLOCK
+
+
+@pytest.mark.parametrize("steps", [["SOLVED,2,WIRES"], ["SOLVED,2,WIRES", "pc:SOLVED,1001,UNLOCK"]])
+def test_time_out_in_unlock_or_final_loses(steps):
+    g = in_defuse(FINALE)
+    for step in steps:
+        src, line = (PC, step[3:]) if step.startswith("pc:") else (ARDUINO, step)
+        g.handle(src, msg(line), 5.0)
+    assert g.stage in (UNLOCK, FINAL)
+    out = g.tick(4.5 + 296)
+    assert (PC, "GAME_OVER,LOSE,TIME") in stage_lines(out) and g.stage == OVER
+
+
+def test_hello_in_final_and_after_win_resyncs():
+    g = in_defuse(FINALE)
+    g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.0)
+    g.handle(PC, msg("SOLVED,1001,UNLOCK"), 5.0)
+    out = lines(g.handle(PC, msg("HELLO"), 6.0), PC)
+    assert "STAGE,FINAL" in out and out[-1].startswith("STATE,") and ",13,FINAL," in out[-1]
+    g.handle(ARDUINO, msg("SOLVED,3,FINAL"), 7.0)
+    out = lines(g.handle(ARDUINO, msg("HELLO"), 8.0), ARDUINO)          # Arduino 在 OVER 重開機
+    assert out[-3:] == ["STAGE,OVER", out[-2], "GAME_OVER,WIN,DEFUSED"]
+    assert out[-2].startswith("STATE,") and ",OVER," in out[-2]
+
+
+@pytest.mark.parametrize("to", [UNLOCK, FINAL])
+def test_reset_from_finale_stages_goes_idle(to):
+    g = in_defuse(FINALE)
+    g.handle(ARDUINO, msg("SOLVED,2,WIRES"), 5.0)
+    if to == FINAL:
+        g.handle(PC, msg("SOLVED,1001,UNLOCK"), 5.0)
+    assert g.stage == to
+    out = g.handle(PC, msg("RESET,1002"), 6.0)
+    assert (PC, "STAGE,IDLE") in stage_lines(out) and g.stage == IDLE and g.solved_mask == 0
+
+
+def test_finale_setting_from_config():
+    assert GameConfig.from_config({"features": {"finale": True}}).finale is True
+    assert GameConfig.from_config({}).finale is False
