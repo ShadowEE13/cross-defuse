@@ -7,7 +7,7 @@
 // ---------- 模組開關（1＝編進來，0＝不編）----------
 // Uno 腳位不夠，同時只能開一部分（pins.h 會檢查衝突，衝突時編譯失敗並告訴你哪兩個不能一起開）。
 // Mega 全部開 1。也可以在編譯參數用 -DENABLE_XXX=1 覆蓋（Wokwi、電腦測試用）。
-// 開發順序見 claude/Cross-Defuse-Arduino-開發規劃.md：② 倒數 → ③ 方向鈕＋點矩陣 → ④ 同步鎖 → ⑤ 按鈕 → ⑥ 拔線 → ⑦ 換 Mega → ⑧ 結尾 → ⑨ 摩斯
+// 開發順序見 claude/Cross-Defuse-Arduino-開發規劃.md：② 倒數 → ③ 方向鈕＋點矩陣 → ⑤ 按鈕 → ④ 同步鎖 → ⑥ 拔線 → ⑦ 換 Mega → ⑧ 結尾 → ⑨ 摩斯
 #ifndef ENABLE_HEARTBEAT
 #define ENABLE_HEARTBEAT 1   // 板子上的 LED 依階段閃（確認韌體活著；Uno 開點矩陣時會自動關掉，因為 D13 被佔用）
 #endif
@@ -27,7 +27,7 @@
 #define ENABLE_MATRIX 1   // ③ 8×8 點矩陣（MAX7219；需要 LedControl library）
 #endif
 #ifndef ENABLE_SYNC
-#define ENABLE_SYNC 0   // ④ 同步鎖：旋鈕 → POT、LEVER → SG90
+#define ENABLE_SYNC 1   // ④ 同步鎖：旋鈕 → POT、LEVER → SG90（Servo library，IDE 內建）
 #endif
 #ifndef ENABLE_BUTTON
 #if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
@@ -40,7 +40,7 @@
 #define ENABLE_WIRES 0   // ⑥ 拔線 5 條
 #endif
 #ifndef ENABLE_FINALE
-#define ENABLE_FINALE 0   // ⑧ 結尾：開蓋伺服馬達＋拆彈按鈕（只支援 Mega）
+#define ENABLE_FINALE 0   // ⑧ 結尾：開蓋伺服馬達（MG90S）＋面板上的拆彈鑰匙開關（只認 FINAL 中 OFF→ON；只支援 Mega）
 #endif
 #ifndef ENABLE_MORSE
 #define ENABLE_MORSE 0   // ⑨ 摩斯 LED＋旋鈕＋送出鈕
@@ -56,6 +56,10 @@
 // ---------- 輸入 ----------
 #define DEBOUNCE_MS       20    // 按鈕防彈跳
 #define POT_SEND_DELTA    2     // 同步鎖旋鈕變化超過幾（0–100）才送 POT（PROTOCOL 4.6）
+#define POT_MIN_INTERVAL_MS 20   // 兩次 POT 之間至少隔幾 ms（旋鈕接觸不良、讀值亂跳時不會塞滿 Serial）
+#ifndef SYNC_POT_REVERSE
+#define SYNC_POT_REVERSE  0     // 同步鎖旋鈕轉的方向和 POT 增加的方向相反時改 1（或把旋鈕兩端的 5V、GND 對調）
+#endif
 #define KNOB_SMOOTH_SHIFT 2     // 旋鈕平滑：新值權重 1/2^n（2 → 1/4）
 
 // ---------- 遊戲 ----------
@@ -67,13 +71,16 @@
 #define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
 #define LID_CLOSED_DEG     0    // 結尾：蓋子關著時開蓋伺服馬達的角度
 #define LID_OPEN_DEG       100  // 結尾：蓋子打開的角度（裝好後實測調整）
-#define FINAL_ARM_MS       800  // 結尾：開始開蓋後多久拆彈按鈕才生效（等蓋子打開）
+#define FINAL_ARM_MS       800  // 結尾：開始開蓋後多久鑰匙開關才生效（等小門打開、拿出鑰匙）
 
 // ---------- 零件 ----------
 #ifndef RGB_COMMON_ANODE
 #define RGB_COMMON_ANODE   1    // 1＝共陽（長腳接 5V，腳位 LOW 才亮；實際零件 11/23 確認）；共陰填 0
 #endif
 #define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
+#ifndef MATRIX_REFRESH_MS
+#define MATRIX_REFRESH_MS  1000 // 每隔多久重送一次 MAX7219 的設定並重畫整片（電源軌晚通電、斷電、接觸不良後自動恢復，最多等這麼久）
+#endif
 #ifndef MATRIX_ROTATION
 #define MATRIX_ROTATION    1    // 點矩陣裝上去的方向：0／1／2／3＝不轉／順時針 90°／180°／270°（arduino/README「點矩陣方向」）
 #endif
@@ -81,6 +88,20 @@
 #define MATRIX_FLIP        0    // 轉完還是左右相反就改 1
 #endif
 #define TM1637_BRIGHTNESS  4    // TM1637 亮度 0–7
+#ifndef TM1637_REFRESH_MS
+#define TM1637_REFRESH_MS  2000 // 每隔多久把 4 位數全部重寫一次（電源軌掉電後 TM1637 會清空，不重寫的話沒變的位數一直是暗的）
+#endif
+// 同步鎖 SG90：刻度 0（0°）、刻度 9（180°）各送多寬的脈波（µs）。指針對不準刻度貼紙時照 arduino/README「SG90 校正」調；
+// 指針轉的方向相反就把兩個數字對調。預設是 Servo library 的 0° 和 180°
+#ifndef SYNC_SERVO_US_0
+#define SYNC_SERVO_US_0    544
+#endif
+#ifndef SYNC_SERVO_US_9
+#define SYNC_SERVO_US_9    2400
+#endif
+#ifndef SYNC_SERVO_HOLD_MS
+#define SYNC_SERVO_HOLD_MS 1000 // SG90 轉到位置後再送多久的脈波就停（停了指針靠齒輪摩擦停在原位、不嗡嗡叫）；0＝一直送
+#endif
 #ifndef TM1637_BIT_DELAY_US
 #define TM1637_BIT_DELAY_US 20  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。
                                 // 100 時寫一位數要約 12 ms，會讓 loop() 卡太久而漏收 Serial；20 時約 3 ms。

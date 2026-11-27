@@ -18,18 +18,12 @@ void gameReset() {
   memset(&G, 0, sizeof(G));
   G.stage = Stage::IDLE;
   G.posX = G.posY = -1;
-  G.trapX = G.trapY = -1;
   strcpy(G.serial, "----");
 }
 
 bool GameState::timerRunning() const {
   return stage == Stage::EXPLORE || stage == Stage::SYNC || stage == Stage::DEFUSE || stage == Stage::UNLOCK ||
          stage == Stage::FINAL;
-}
-
-bool GameState::trapActive(uint32_t now) const {
-  return stage == Stage::EXPLORE && trapX >= 0 && posX == trapX && posY == trapY &&
-         (uint32_t)(now - trapStartMs) < trapMs;
 }
 
 uint16_t GameState::secondsLeft(uint32_t now) const {
@@ -228,17 +222,6 @@ bool gameHandle(Msg &m, uint32_t now) {
     if (m.argc != 2 || !toInt(m.argv[1], 0, 9, a)) return false;
     G.strikes = (uint8_t)a;
     G.events |= EV_STRIKE | EV_STRIKE_ALERT;   // 每次 STRIKE 都要響
-
-  } else if (is(cmd, PSTR("TRAP"))) {
-    // TRAP,<x>,<y>,<毫秒>：尖刺球挑戰開始（PROTOCOL 4.5）
-    if (m.argc != 4 || !toInt(m.argv[1], 0, MAP_MAX - 1, a) || !toInt(m.argv[2], 0, MAP_MAX - 1, b) || !inMap(a, b) ||
-        !toInt(m.argv[3], 1, 60000, c))
-      return false;
-    G.trapX = (int8_t)a;
-    G.trapY = (int8_t)b;
-    G.trapMs = (uint16_t)c;
-    G.trapStartMs = now;
-    G.events |= EV_TRAP;
 
   } else if (is(cmd, PSTR("GAME_OVER"))) {
     if (m.argc != 3) return false;

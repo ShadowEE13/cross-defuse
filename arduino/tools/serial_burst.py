@@ -3,7 +3,8 @@
 
 Arduino 的硬體接收緩衝只有 64 bytes，loop() 一輪要在約 5 ms 內回來讀（arduino/README
 「loop() 一輪的時間」）。這支程式送的比樹莓派還密（預設每行之間不留空檔），
-同時讓階段在 EXPLORE／SYNC 之間切換、平台一直移動，逼 LCD、點矩陣、TM1637 一直重寫。
+同時讓階段在 EXPLORE／SYNC 之間切換、平台一直移動，逼 LCD、點矩陣、TM1637 一直重寫；
+SYNC 時也送 LEVER（SG90 跟著轉），Arduino 每次進 SYNC 會回一行 POT（算在「其他回覆」裡）。
 
 用法（先關掉 Arduino IDE 的 Serial Monitor；在樹莓派上要先停掉伺服器）：
     python arduino/tools/serial_burst.py COM5             # Windows（裝置管理員查 COM 號碼）
@@ -54,12 +55,15 @@ def burst(k: int, seconds_left: int) -> list[str]:
     """第 k 次補送整局資料（像樹莓派收到 HELLO 時送的）。"""
     stage = "SYNC" if k % 2 else "EXPLORE"   # 每次都換階段：LCD 第 1 行整行重寫
     x, y = k % 8, 7 - (k // 8) % 8            # 平台一直移動：點矩陣要重畫
-    return CFG_LINES + [
+    lines = CFG_LINES + [
         MAP88,
         f"POS,{x},{y}",
         f"STAGE,{stage}",
         f"STATE,{seconds_left},0,0,{stage},{x},{y}",
     ]
+    if stage == "SYNC":
+        lines.append(f"LEVER,{(k * 37) % 101}")   # ④ SG90 每次轉到不同的位置
+    return lines
 
 
 class Reader(threading.Thread):
