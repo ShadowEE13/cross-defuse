@@ -385,7 +385,7 @@ static void test_panel_text() {
 
 static void test_countdown_and_sound() {
   boot();
-  runUntil(200);                             // LCD 一輪只寫 2 個位元組，給它幾十輪寫完
+  runUntil(200);                             // LCD 一輪只寫 1 個位元組，給它幾十輪寫完
   CHECK(mock::tm_text == "----");
   CHECK(mock::lcd_rows[0] == "CROSS DEFUSE    " && mock::lcd_rows[1] == "SERIAL ----     ");
   CHECK(mock::pin_value[PIN_STRIKE_LED_1] == LOW && mock::pin_value[PIN_STRIKE_LED_2] == LOW &&
@@ -474,7 +474,7 @@ static void test_countdown_and_sound() {
   sendAt(12000, "GAME_START,300");
   sendAt(13000, "GAME_OVER,WIN,DEFUSED");
   CHECK(mock::tone_freq == 1047);
-  runUntil(13090);
+  runUntil(13200);                           // LCD 一輪只寫 1 個字（⑦），整行換字約 20 輪
   CHECK(mock::lcd_rows[0] == "DEFUSED         ");
   std::string shown = mock::tm_text;
   bool steady = true;
@@ -726,7 +726,15 @@ static void test_matrix_module() {
   for (int i = 0; i < 8; ++i) if (mock::mx_rows[i]) off = false;
   CHECK(off);                                          // IDLE：地圖收到了也不畫
   sendAt(2005, "GAME_START,300");                      // 開局：畫地圖和平台
-  runUntil(2060);
+  uint32_t maxRows = 0;                                // ⑦：一輪最多寫 MATRIX_ROWS_PER_SLOT 列，整片分兩輪
+  while (mock::now_ms < 2060) {
+    uint32_t m = mock::mx_writes, cfg = mock::mx_test_writes;
+    mock::now_ms += 5;
+    loop();
+    if (mock::mx_test_writes != cfg) continue;        // 這一輪是每秒重送設定（5 個暫存器），不算列
+    if (mock::mx_writes - m > maxRows) maxRows = mock::mx_writes - m;
+  }
+  CHECK(maxRows >= 1 && maxRows <= MATRIX_ROWS_PER_SLOT);
   CHECK(matrixShows(millis()));
   CHECK(matrixLit(3, 7));                              // 平台 (3,7) 恆亮
   runUntil(2560);

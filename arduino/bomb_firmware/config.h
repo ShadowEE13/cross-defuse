@@ -83,6 +83,9 @@
 #define RGB_COMMON_ANODE   1    // 1＝共陽（長腳接 5V，腳位 LOW 才亮；實際零件 11/23 確認）；共陰填 0
 #endif
 #define MATRIX_INTENSITY   3    // MAX7219 亮度 0–15，先用低亮度（電流小）
+#ifndef MATRIX_ROWS_PER_SLOT
+#define MATRIX_ROWS_PER_SLOT 4  // 點矩陣一輪最多寫幾列（一列約 0.25 ms）。⑦ 從 8 改 4
+#endif
 #ifndef MATRIX_REFRESH_MS
 #define MATRIX_REFRESH_MS  1000 // 每隔多久重送一次 MAX7219 的設定並重畫整片（電源軌晚通電、斷電、接觸不良後自動恢復，最多等這麼久）
 #endif
@@ -108,11 +111,11 @@
 #define SYNC_SERVO_HOLD_MS 1000 // SG90 轉到位置後再送多久的脈波就停（停了指針靠齒輪摩擦停在原位、不嗡嗡叫）；0＝一直送
 #endif
 #ifndef TM1637_BIT_DELAY_US
-#define TM1637_BIT_DELAY_US 20  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。
-                                // 100 時寫一位數要約 12 ms，會讓 loop() 卡太久而漏收 Serial；20 時約 3 ms。
-                                // 畫面亂碼或少段才調大（例如 50），調大後用 DUMP 的 loopmax_us 確認還在 5000 以下
+#define TM1637_BIT_DELAY_US 10  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。
+                                // 100 時寫一位數要約 12 ms，會讓 loop() 卡太久而漏收 Serial；20 時約 3 ms、10 時約 1.7 ms（⑦ 改 10）。
+                                // 畫面亂碼或少段才調大（例如 20、50），調大後用 DUMP 的 loopmax_us 確認還在 5000 以下
 #endif
 #define LCD_I2C_ADDR       0x27 // 常見 0x27 或 0x3F，不亮就換另一個
 #ifndef LCD_BYTES_PER_SLOT
-#define LCD_BYTES_PER_SLOT 2    // LCD 一輪 loop 最多送幾個位元組（移游標或寫一個字各算 1；100 kHz I2C 一個約 1.5 ms）
+#define LCD_BYTES_PER_SLOT 1    // LCD 一輪 loop 最多送幾個位元組（移游標或寫一個字各算 1；100 kHz I2C 一個約 1.5 ms）。⑦ 從 2 改 1
 #endif
