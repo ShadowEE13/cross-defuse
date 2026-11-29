@@ -1,0 +1,32 @@
+# Cross Defuse 遊戲伺服器：樹莓派開機自動啟動、結束了自動重開（⑥）
+# 安裝、停用、看 log 的指令見 rpi-server/README.md「開機自動啟動（systemd）」
+#
+# 路徑寫死成課程映像的帳號 rpi-class、程式放在 ~/cross-defuse/rpi-server（.venv 在裡面）。
+# 正式開局由 Unity 送 START，所以這裡不加 --debug；要用 fake_unity --remote 當遙控器時，
+# 先 sudo systemctl stop cross-defuse，再手動 python server.py --debug。
+# 改了這個檔要重新複製到 /etc/systemd/system/ 並 sudo systemctl daemon-reload。
+
+[Unit]
+Description=Cross Defuse game server (rpi-server)
+After=network.target
+# 連續 120 秒內重開 10 次還起不來（例如 config.yaml 寫錯）就放棄，不要一直開新的 log 檔
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=rpi-class
+Group=rpi-class
+# 讀 /dev/serial/by-id/...（Mega）要 dialout 群組；帳號本身不在群組裡也能開
+SupplementaryGroups=dialout
+WorkingDirectory=/home/rpi-class/cross-defuse/rpi-server
+ExecStart=/home/rpi-class/cross-defuse/rpi-server/.venv/bin/python server.py
+Environment=PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8
+# always：kill（SIGTERM）結束的也會重開；on-failure 把 SIGTERM 當成正常結束、不會重開。
+# sudo systemctl stop 不算，停了就是停了
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
