@@ -5,7 +5,8 @@
     終端機 1：python tools/fake_arduino.py
     終端機 2：python server.py --arduino socket://127.0.0.1:7000
 
-- 收到 HELLO 會自動回 ACK,HELLO（握手）
+- 收到 HELLO 會自動回 ACK,HELLO（握手）。握手後伺服器每 2 秒送一次 HELLO 探測（PROTOCOL v0.5
+  4.1），一樣自動回，但只印第一次（加 --show-state 全印）
 - 收到的每一行都會印出來（STATE 只在內容改變時印，加 --show-state 全印）
 - 收到 MAP 之後，每次收到 POS 就畫出地圖（@＝平台），代替點矩陣
 - 鍵盤輸入：
@@ -16,6 +17,8 @@
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
     pot <0–100>     POT,<值>（同步鎖旋鈕），例如 pot 33
     aim             旋鈕對準這局的旋鈕目標（從收到的 CFG,SYNC 算）
+    stuck           假裝 Mega 卡在開機程式：之後收到的都不理（不回 ACK,HELLO、不印），
+                    伺服器約 5 秒後會重新開埠；重新連上時自動恢復（跟真的 Mega 開埠重開一樣）
     cut <1–5>       拔第 N 條線（紅黃綠藍白）：照收到的 CFG,WIRES 判，送 SOLVED／FAIL,<自動編號>,WIRES
                     （伺服器只在 DEFUSE 算；結尾開著時接著 solved FINAL＝鑰匙轉到 ON）
     其他任何文字    原封不動送出，例如 POT,50、FAIL,1,BUTTON（手打 seq 可以測重送）
@@ -41,6 +44,8 @@ class FakeArduino:
         self.targets = Answers()
         self.conn: socket.socket | None = None
         self.lock = threading.Lock()
+        self.show_state = show_state
+        self.stuck = False  # stuck 指令：假裝卡在開機程式
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if sys.platform != "win32":
             # Linux（樹莓派）：關掉後 1 分鐘內重開也綁得到 7000（不然會 Address already in use）。
@@ -58,6 +63,9 @@ class FakeArduino:
                 return
             with self.lock:
                 self.conn = conn
+            if self.stuck:
+                self.stuck = False
+                print("[fake_arduino] 伺服器重新開埠了（真的 Mega 會因此重開）：恢復正常")
             print("[fake_arduino] 伺服器已連上")
             self.read_loop(conn)
             with self.lock:
@@ -66,6 +74,7 @@ class FakeArduino:
 
     def read_loop(self, conn: socket.socket) -> None:
         buf = b""
+        hellos = 0  # 這次連線收到幾個 HELLO：第 1 個是握手，之後是每 2 秒的探測
         while True:
             try:
                 data = conn.recv(1024)
@@ -77,8 +86,14 @@ class FakeArduino:
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
                 line = raw.decode("ascii", errors="replace").rstrip("\r")
+                if self.stuck:
+                    continue  # 卡在開機程式：什麼都不回
                 if line == "HELLO":
-                    self.send("ACK,HELLO")
+                    hellos += 1
+                    quiet = hellos > 1 and not self.show_state
+                    self.send("ACK,HELLO", quiet=quiet)
+                    if quiet:
+                        continue
                 self.targets.feed(line)
                 if not self.states.should_print(line):
                     continue
@@ -88,7 +103,7 @@ class FakeArduino:
                     print(picture)
         conn.close()
 
-    def send(self, line: str) -> None:
+    def send(self, line: str, quiet: bool = False) -> None:
         with self.lock:
             conn = self.conn
         if conn is None:
@@ -97,7 +112,8 @@ class FakeArduino:
         # 跟 Arduino 的 Serial.println() 一樣用 \r\n 結尾
         # 用 UTF-8 送：打中文可以模擬序列埠收到亂碼，測伺服器會不會回 ERR
         conn.sendall((line + "\r\n").encode("utf-8"))
-        print(f"  -> {line}")
+        if not quiet:
+            print(f"  -> {line}")
 
 
 def main() -> None:
@@ -110,11 +126,15 @@ def main() -> None:
     threading.Thread(target=fake.accept_loop, daemon=True).start()
     keys = Keys(SHORTCUTS, dynamic={"aim": lambda: fake.targets.aim("POT")},  # aim：旋鈕對準旋鈕目標
                 cut=fake.targets.cut)  # cut N：拔第 N 條線，照 CFG,WIRES 判
-    print("[fake_arduino] w/a/s/d＝方向鈕；" + keys.help)
+    print("[fake_arduino] w/a/s/d＝方向鈕；stuck＝假裝卡在開機程式；" + keys.help)
     for text in sys.stdin:
         text = text.strip()
         if text == "q":
             break
+        if text.lower() == "stuck":
+            fake.stuck = True
+            print("[fake_arduino] 假裝卡在開機程式：不回任何東西，等伺服器重新開埠（約 5 秒）")
+            continue
         if text:
             line = keys.translate(text)
             if line is not None:

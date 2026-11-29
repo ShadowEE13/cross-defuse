@@ -88,6 +88,21 @@ def err_line(raw: str) -> str:
     return f"ERR,{cleaned or '_'}\n"
 
 
+def probe_settings(ard: dict) -> tuple[float, float]:
+    """serial.arduino.probe_interval_sec／probe_timeout_sec（PROTOCOL v0.5 4.1）。
+    沒寫用 2.0／5.0；probe_interval_sec 寫 0 就不探測。逾時要大於間隔的 2 倍，
+    漏掉一次回覆才不會誤判，不是的話啟動時警告（照設定執行）。"""
+    interval = float(ard.get("probe_interval_sec", 2.0))
+    timeout = float(ard.get("probe_timeout_sec", 5.0))
+    if interval <= 0:
+        log.warning("serial.arduino.probe_interval_sec 是 %s：不探測 Arduino 卡住（PROTOCOL 4.1）", interval)
+        return 0.0, 0.0
+    if timeout <= 2 * interval:
+        log.warning("serial.arduino.probe_timeout_sec（%s）應該大於 probe_interval_sec（%s）的 2 倍，"
+                    "不然漏掉一次 ACK,HELLO 就會誤判 Arduino 卡住、重新開埠", timeout, interval)
+    return interval, timeout
+
+
 class Server:
     def __init__(self, cfg: dict, arduino_url: str | None, debug: bool = False,
                  seed: int | None = None) -> None:
@@ -105,10 +120,12 @@ class Server:
         url = arduino_url or str(ard.get("port", ""))
         if not url or "TODO" in url:
             raise SystemExit("config.yaml 的 serial.arduino.port 還沒填（或用 --arduino 指定）")
+        probe_interval, probe_timeout = probe_settings(ard)
         self.serials[ARDUINO] = SerialLink(
             ARDUINO, url, int(ard.get("baudrate", 115200)), self.events,
             boot_wait=float(ard.get("boot_wait_sec", 2.0)),
             line_gap=float(ard.get("line_gap_ms", 5)) / 1000.0,
+            probe_interval=probe_interval, probe_timeout=probe_timeout,
         )
         mx = ser_cfg.get("max78000", {})
         if mx.get("enabled", False):
