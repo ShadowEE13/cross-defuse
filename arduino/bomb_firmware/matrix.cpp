@@ -74,12 +74,15 @@ void matrixUpdate(uint32_t now) {
     if (target_[r] != shown_[r]) changed = true;
   }
   if (!changed || !slowOutputTake()) return;   // 沒有要寫的：不佔這一輪的機會
-  for (uint8_t r = 0; r < 8; ++r) {
+  // 一輪最多寫 MATRIX_ROWS_PER_SLOT 列（⑦：整片 8 列約 2 ms，分兩輪寫讓 loop 最長的一輪短一點），剩下的下一輪再寫
+  uint8_t budget = MATRIX_ROWS_PER_SLOT;
+  for (uint8_t r = 0; r < 8 && budget > 0; ++r) {
     if (target_[r] == shown_[r] && !(dirty_ & (1 << r))) continue;
     lc.setRow(0, r, target_[r]);
     shown_[r] = target_[r];
+    dirty_ &= (uint8_t)~(1 << r);
+    --budget;
   }
-  dirty_ = 0;
 }
 
 #endif  // ENABLE_MATRIX
