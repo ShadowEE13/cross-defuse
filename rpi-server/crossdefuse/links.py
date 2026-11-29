@@ -23,6 +23,10 @@ log = logging.getLogger("io")
 QUIET_CMDS = ("STATE", "POT", "LEVER")
 
 
+class _ProbeTimeout(Exception):
+    """探測逾時：Arduino 太久沒回 ACK,HELLO（PROTOCOL v0.5 4.1）。"""
+
+
 @dataclass(frozen=True)
 class Received:
     """收到一行。addr 只有 UDP 才有（對方的 IP、port）。"""
@@ -40,9 +44,9 @@ class LinkStatus:
     ready: bool
 
 
-def _log_line(direction: str, name: str, line: str) -> None:
+def _log_line(direction: str, name: str, line: str, quiet: bool = False) -> None:
     text = line.rstrip("\r\n")
-    level = logging.DEBUG if text.startswith(QUIET_CMDS) else logging.INFO
+    level = logging.DEBUG if quiet or text.startswith(QUIET_CMDS) else logging.INFO
     log.log(level, "%s %-8s %s", direction, name, text)
 
 
@@ -158,6 +162,13 @@ class SerialLink:
     進 11.5 個字元；樹莓派一次送一大串（開局資料、HELLO 後補送整局）時，
     Arduino 的 loop() 只要一輪慢一點就會掉字。每行隔幾 ms，Arduino 每一輪
     只要收一行。（repo 審查 2026-11-19 #2）
+
+    探測（PROTOCOL v0.5 4.1，probe_interval > 0 時，只給 Arduino 用）：握手完成後每
+    probe_interval 秒送一次 HELLO（走同一個送出佇列），收到 ACK,HELLO 就記下時間、
+    不交給 game.py。超過 probe_timeout 秒沒收到 ACK,HELLO（從握手完成算起）＝Mega 卡在
+    開機程式：停送（丟掉佇列）、關掉序列埠、馬上重新開，之後照開埠流程（等 boot_wait、
+    HELLO、握手），game.py 收到 LinkStatus 斷線／連上，連上時補送整局。
+    探測的 HELLO／ACK,HELLO 每 2 秒一次，只在 --log-level DEBUG 時印。
     """
 
     def __init__(
@@ -171,6 +182,8 @@ class SerialLink:
         hello_interval: float = 1.0,
         reconnect_interval: float = 1.0,
         line_gap: float = 0.0,
+        probe_interval: float = 0.0,
+        probe_timeout: float = 0.0,
     ) -> None:
         import serial  # pyserial；放在這裡，讓沒裝 pyserial 也能跑其他測試
 
@@ -183,10 +196,14 @@ class SerialLink:
         self.hello_interval = hello_interval
         self.reconnect_interval = reconnect_interval
         self.line_gap = line_gap
+        self.probe_interval = probe_interval  # 0＝不探測（MAX78000、測試）
+        self.probe_timeout = probe_timeout
         self.ready = False
+        self.reopens = 0  # 因為探測逾時重新開埠的次數（log、測試用）
         self._events = events
         self._ser = None
-        self._outq: queue.Queue[str] = queue.Queue()
+        # 送出佇列：(一行, 是不是探測)；探測的 HELLO 只在 DEBUG 印
+        self._outq: queue.Queue[tuple[str, bool]] = queue.Queue()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"serial-{name}", daemon=True)
         self._writer = threading.Thread(target=self._write_loop, name=f"serial-{name}-tx",
@@ -196,11 +213,11 @@ class SerialLink:
         self._thread.start()
         self._writer.start()
 
-    def send(self, line: str) -> bool:
-        """放進送出佇列；序列埠沒開時回傳 False（丟掉）。"""
+    def send(self, line: str, quiet: bool = False) -> bool:
+        """放進送出佇列；序列埠沒開時回傳 False（丟掉）。quiet：只在 DEBUG 印（探測用）。"""
         if self._ser is None:
             return False
-        self._outq.put(line)
+        self._outq.put((line, quiet))
         return True
 
     def close(self) -> None:
@@ -213,7 +230,7 @@ class SerialLink:
     def _write_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                line = self._outq.get(timeout=0.1)
+                line, quiet = self._outq.get(timeout=0.1)
             except queue.Empty:
                 continue
             ser = self._ser
@@ -228,7 +245,7 @@ class SerialLink:
             except Exception:  # noqa: BLE001 — 送出執行緒不能因為沒想到的錯誤結束
                 log.exception("%s 送出時發生錯誤", self.name)
                 continue
-            _log_line("->", self.name, line)
+            _log_line("->", self.name, line, quiet)
             if self.line_gap > 0:
                 self._stop.wait(self.line_gap)
 
@@ -258,8 +275,14 @@ class SerialLink:
             warned = False
             log.info("%s 已開啟 %s", self.name, self.url)
             self._ser = ser
+            reopen_now = False
             try:
                 self._session(ser)
+            except _ProbeTimeout as exc:
+                # Mega 卡在開機程式（PROTOCOL v0.5 4.1）：關埠後馬上重新開，開埠會讓 Mega 重開
+                log.warning("%s %s：停送、重新開埠（第 %d 次）", self.name, exc, self.reopens + 1)
+                self.reopens += 1
+                reopen_now = True
             except (serial.SerialException, OSError) as exc:
                 log.warning("%s 斷線：%s", self.name, exc)
             except Exception:  # noqa: BLE001 — 沒想到的錯誤也只重連，不讓讀取執行緒結束
@@ -274,28 +297,46 @@ class SerialLink:
                 if self.ready:
                     self.ready = False
                     self._events.put(LinkStatus(self.name, False))
-            self._stop.wait(self.reconnect_interval)
+            if not reopen_now:
+                self._stop.wait(self.reconnect_interval)
 
     def _session(self, ser) -> None:
         buf = LineBuffer()
         next_hello = time.monotonic() + self.boot_wait
+        probing = self.handshake and self.probe_interval > 0
+        next_probe = last_ack = 0.0
         if not self.handshake:
             self._set_ready()
         while not self._stop.is_set():
-            if not self.ready and time.monotonic() >= next_hello:
+            now = time.monotonic()
+            if not self.ready and now >= next_hello:
                 self.send("HELLO\n")
-                next_hello = time.monotonic() + self.hello_interval
+                next_hello = now + self.hello_interval
+            if probing and self.ready:
+                if now - last_ack > self.probe_timeout:
+                    raise _ProbeTimeout(f"{now - last_ack:.1f} 秒沒收到 ACK,HELLO")
+                if now >= next_probe:
+                    self.send("HELLO\n", quiet=True)
+                    next_probe = now + self.probe_interval
             data = ser.read(ser.in_waiting or 1)  # 最多等 timeout（0.1 秒）
             if not data:
                 continue
             for line in buf.feed(data):
-                _log_line("<-", self.name, line)
-                if not self.ready and line.strip() == "ACK,HELLO":
-                    self._set_ready()
+                is_ack = line.strip() == "ACK,HELLO"
+                _log_line("<-", self.name, line, quiet=is_ack and self.ready)
+                if not is_ack:
+                    # 收到別的行不算 Arduino 活著（卡在開機程式時可能吐出不成行的位元組，4.1）
+                    self._events.put(Received(self.name, line))
                     continue
-                self._events.put(Received(self.name, line))
-        # Arduino 在遊戲中重開機時序列埠不會斷，這裡察覺不到；但 Arduino 開機會主動送
-        # HELLO（PROTOCOL v0.3），會照一般訊息交給 game.py，⑤ 起由它補送整局資料。
+                if not self.ready:
+                    self._set_ready()
+                    # 探測從握手完成開始：第一次 HELLO 在 probe_interval 之後送
+                    next_probe = time.monotonic() + self.probe_interval
+                # 握手後的 ACK,HELLO 是探測的回覆：只記時間，不交給 game.py
+                last_ack = time.monotonic()
+        # Arduino 在遊戲中重開機時序列埠不會斷，這裡察覺不到；正常重開時 Arduino 會主動送
+        # HELLO（PROTOCOL v0.3），照一般訊息交給 game.py 補送整局。重開後卡在開機程式、
+        # 送不出 HELLO 時，靠上面的探測逾時重新開埠（v0.5）。
 
     def _set_ready(self) -> None:
         self.ready = True

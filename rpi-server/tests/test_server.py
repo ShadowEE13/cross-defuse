@@ -32,7 +32,9 @@ def test_err_line_keeps_only_printable_ascii():
 
 class FakeArduino:
     """最陽春的假 Arduino：連上時像真的 Arduino ① 一樣先送開機的 HELLO；
-    收到 HELLO 回 ACK,HELLO，其他收到的行存起來。"""
+    收到 HELLO 回 ACK,HELLO，其他收到的行存起來。
+    伺服器重新開埠時可以再連進來（connections 加 1，像 Mega 開埠重開）。
+    stuck=True：假裝卡在開機程式，什麼都不回、不記，直到伺服器重新連進來。"""
 
     def __init__(self) -> None:
         self.srv = socket.socket()
@@ -42,10 +44,21 @@ class FakeArduino:
         self.conn: socket.socket | None = None
         self.lines: list[str] = []
         self.ready = threading.Event()
-        threading.Thread(target=self._run, daemon=True).start()
+        self.connections = 0
+        self.stuck = False
+        threading.Thread(target=self._accept, daemon=True).start()
 
-    def _run(self) -> None:
-        conn, _ = self.srv.accept()
+    def _accept(self) -> None:
+        while True:
+            try:
+                conn, _ = self.srv.accept()
+            except OSError:
+                return
+            self.connections += 1
+            self.stuck = False
+            threading.Thread(target=self._run, args=(conn,), daemon=True).start()
+
+    def _run(self, conn) -> None:
         self.conn = conn
         # 開埠時 Arduino 重開機，bootloader 跑完、setup() 結束才送 HELLO（實際約 1–2 秒）。
         # 不能一連上就送：pyserial 開 socket:// 時會清掉輸入緩衝，太早送的會被丟掉
@@ -62,6 +75,8 @@ class FakeArduino:
             buf += data
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
+                if self.stuck:
+                    continue  # 卡在開機程式：什麼都不回
                 line = raw.decode("latin-1")
                 if line == "HELLO":
                     conn.sendall(b"ACK,HELLO\r\n")
@@ -88,8 +103,10 @@ class FakeArduino:
         self.srv.close()
 
 
-def start_server(game: dict | None = None, debug: bool = False, seed: int | None = None):
-    """開一台真的 Server（UDP＋socket:// 假 Arduino），回傳 (srv, th, ard, pc_send, pc_recv, close)。"""
+def start_server(game: dict | None = None, debug: bool = False, seed: int | None = None,
+                 arduino: dict | None = None):
+    """開一台真的 Server（UDP＋socket:// 假 Arduino），回傳 (srv, th, ard, pc_send, pc_recv, close)。
+    arduino：額外的 serial.arduino 設定（例如探測的間隔、逾時）。"""
     pytest.importorskip("serial")
     ard = FakeArduino()
     pc = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -97,7 +114,8 @@ def start_server(game: dict | None = None, debug: bool = False, seed: int | None
     pc.settimeout(3.0)
     cfg = {
         "network": {"listen_port": 0, "pc_port": pc.getsockname()[1]},
-        "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1}},
+        "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1,
+                               **(arduino or {})}},
         "game": game or {},
     }
     srv = Server(cfg, None, debug=debug, seed=seed)
@@ -405,3 +423,77 @@ def test_win_over_sockets():
         assert th.is_alive()
     finally:
         close()
+
+
+# --- v0.5 Arduino 卡在開機程式：探測逾時 → 重新開埠 → 補送整局（PROTOCOL 4.1）---------------
+
+
+def test_stuck_arduino_is_reopened_and_resynced_while_pc_countdown_goes_on():
+    srv, th, ard, pc_send, pc_recv, close = start_server(
+        seed=1, arduino={"probe_interval_sec": 0.2, "probe_timeout_sec": 0.6})
+    try:
+        wait_arduino_settled(srv, ard)
+        pc_send(b"HELLO\n")
+        assert pc_recv() == b"ACK,HELLO\n"
+        pc_send(b"START,1795680000123\n")
+        recv_until(pc_recv, b"GAME_START,")
+        assert ard.wait_line("GAME_START,") == "GAME_START,300"
+        ard.send_raw(b"FAIL,1,BUTTON\r\n")                     # 卡住前先失誤 1 次
+        assert ard.wait_line("STRIKE,") == "STRIKE,1"
+        # PC 的 socket 裡可能還排著失誤前的 STATE：收到有失誤的那一包為止
+        assert any(b",1,0,EXPLORE," in pc_recv(True) for _ in range(20))
+
+        ard.lines.clear()                                        # 之後只看重新開埠後收到的
+        ard.stuck = True                                         # Mega 重開後卡在開機程式
+        t0 = time.monotonic()
+        states = []
+        while ard.connections < 2 and time.monotonic() - t0 < 3.0:
+            data = pc_recv(True)
+            if data.startswith(b"STATE,"):
+                states.append((time.monotonic(), data))
+        assert ard.connections == 2, "探測逾時後應該重新開埠"
+        assert 0.5 <= time.monotonic() - t0 <= 2.0
+        assert srv.serials["arduino"].reopens == 1
+
+        # 重新開埠、握手後，Arduino 收到整局資料（開局資料、STAGE、STATE）
+        assert ard.wait_line("MODULES,") == "MODULES,15"                  # 測試設定沒關摩斯碼
+        assert ard.wait_line("MAP,").startswith("MAP,8,8,")
+        assert ard.wait_line("STAGE,") == "STAGE,EXPLORE"
+        state = ard.wait_line("STATE,")
+        assert ",1,0,EXPLORE," in state                          # 失誤 1 次、階段不變
+
+        # 這段時間 PC 的倒數沒中斷：STATE 一直來、秒數沒有跳回、失誤數不變
+        gaps = [b[0] - a[0] for a, b in zip(states, states[1:])]
+        assert states and max(gaps) < 0.6
+        assert all(b",1,0,EXPLORE," in d for _, d in states)
+        assert srv.game.stage == "EXPLORE" and srv.game.strikes == 1 and th.is_alive()
+    finally:
+        close()
+
+
+def test_probe_settings_defaults_and_warning():
+    import logging
+
+    from server import probe_settings
+
+    class Grab(logging.Handler):
+        def __init__(self):
+            super().__init__(logging.WARNING)
+            self.msgs = []
+
+        def emit(self, record):
+            self.msgs.append(record.getMessage())
+
+    grab = Grab()
+    logging.getLogger("server").addHandler(grab)
+    try:
+        assert probe_settings({}) == (2.0, 5.0)
+        assert grab.msgs == []
+        assert probe_settings({"probe_interval_sec": 0}) == (0.0, 0.0)   # 0＝不探測
+        assert len(grab.msgs) == 1
+        assert probe_settings({"probe_interval_sec": 2, "probe_timeout_sec": 4}) == (2.0, 4.0)
+        assert len(grab.msgs) == 2 and "2 倍" in grab.msgs[-1]           # 逾時不到間隔 2 倍：警告
+        probe_settings({"probe_interval_sec": 2, "probe_timeout_sec": 5})
+        assert len(grab.msgs) == 2
+    finally:
+        logging.getLogger("server").removeHandler(grab)

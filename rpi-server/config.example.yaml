@@ -16,6 +16,8 @@ serial:
     baudrate: 115200
     boot_wait_sec: 2.0     # 開埠後 Arduino 會自動重開機，等這麼久再送 HELLO
     line_gap_ms: 5         # 連續送好幾行時，每行之間至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes）
+    probe_interval_sec: 2.0  # 握手後每幾秒送一次 HELLO 探測 Arduino 有沒有卡在開機程式（PROTOCOL v0.5 4.1）；0＝不探測
+    probe_timeout_sec: 5.0   # 幾秒沒收到 ACK,HELLO 就當作卡住：停送、重新開埠、補送整局。要大於間隔的 2 倍
   max78000:                # 選做：語音控制平台
     enabled: false
     port: /dev/serial/by-id/TODO
