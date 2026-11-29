@@ -164,6 +164,7 @@ Mega 在遊戲中重開（按到 RESET、電壓不穩）時，開機程式只要
 | 倒數歸零 `GAME_OVER,LOSE,TIME`（PC 連送 3 次） | |
 | 遊戲中收到 `HELLO` 補送開局資料＋`STAGE`＋`STATE`；`OVER` 時最後再補 `GAME_OVER` | |
 | 收到 `ERR` 只記 log、不回；送給 Arduino 的每行至少隔 5 ms | |
+| **樹莓派開機自動啟動**（systemd，`deploy/cross-defuse.service`）：當掉或被 `kill` 2 秒後自己重開；SIGTERM 時正常結束；UDP port 被佔用時提示先停掉服務 | |
 
 給 VR 端：開局資料（`MODULES`、`CFG,SYNC`、`MAP`、`POS`）現在都會送了，PROTOCOL 4.2 的「開局資料收齊檢查」可以照協定完整打開；門上的旋鈕目標用 `CFG,SYNC` 的第一個數字。同步鎖也做好了（④）：`SYNC` 時伺服器會把 Arduino 的 `POT` 轉給你、每 200 ms 重送一次；你送的 `LEVER` 轉給 Arduino 的 SG90。解開時樹莓派送 `STAGE,DEFUSE`，`STATE` 的 `solved_mask` 多 4，不會另外送 `SOLVED`。拔線、結尾也好了（⑤）：開發期間 `features.finale: false`，拔對線直接收到 `GAME_OVER,WIN,DEFUSED`；打開結尾後會依序收到 `STAGE,UNLOCK`（這時拉下出口拉桿送 `SOLVED,<seq>,UNLOCK`）和 `STAGE,FINAL`。
 
@@ -234,7 +235,7 @@ cd ~/cross-defuse/rpi-server
 python3 -m venv .venv
 source .venv/bin/activate          # 每開一個新的終端機都要先 cd 再啟用
 pip install -r requirements-dev.txt
-python -m pytest -q                # 預期 188 passed
+python -m pytest -q                # 預期 192 passed
 cp config.example.yaml config.yaml # 接 Mega 時把 serial.arduino.port 改成 /dev/serial/by-id/...
 python server.py
 ```
@@ -247,7 +248,100 @@ python server.py
 - 讀不到序列埠（Permission denied）時：`sudo usermod -aG dialout $USER`，登出再登入（`groups` 要看得到 `dialout`）。
 - 供電：`vcgencmd get_throttled` 要是 `throttled=0x0`（`0x50000` 代表開機後曾經電壓不足，`0x50005` 是現在就不足）。11/20 實測：原廠變壓器、5V 2A 行動電源只跑伺服器時都是 `0x0`；正式的行動電源口 A 要能給 5V 3A，接上 Mega 和所有模組後要再測一次。
 - 拔電前先 `sudo poweroff`，等綠燈不再閃。
-- TODO（⑥）：開機自動啟動（systemd）。
+- 開機自動啟動見下一節。
+
+## 正式部署：開機自動啟動（systemd）
+
+樹莓派開機後，systemd 會在背景啟動伺服器（服務名稱 `cross-defuse`，設定在 `deploy/cross-defuse.service`）。不用 SSH 進去，Unity 就連得上、可以開局；伺服器不管怎麼結束（當掉、被 `kill`），2 秒後都會自動重開。正式開局由 Unity 送 `START`，所以服務**不加 `--debug`**。
+
+### 第一次設定（只做一次）
+
+先照上一節裝好 `.venv`、`config.yaml`，再：
+
+```bash
+cd ~/cross-defuse/rpi-server
+ls /dev/serial/by-id/                          # Mega 要接著，記下名字
+nano config.yaml                               # serial.arduino.port 改成 /dev/serial/by-id/<Mega 的名字>
+grep -n "port:" config.yaml                    # 確認 arduino 那行改好了
+groups                                         # 要看得到 dialout（手動跑才需要；服務本身會加 dialout）
+sudo cp deploy/cross-defuse.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now cross-defuse       # 設成開機自動啟動，並且現在就啟動
+systemctl status cross-defuse --no-pager       # 要看到 active (running)
+```
+
+- `config.yaml` 改成 Mega 之後，手動跑假 Arduino 要加 `--arduino socket://127.0.0.1:7000`。
+- 服務檔裡的路徑寫死成 `/home/rpi-class/cross-defuse/rpi-server`（課程映像的帳號）。換帳號或換位置要改服務檔。
+- 更新程式（「把程式放上去」那一節）之後要 `sudo systemctl restart cross-defuse`，新版才會生效。如果 `deploy/cross-defuse.service` 也改了，要重新 `cp` 再 `daemon-reload`。
+
+### 開機到能玩（每次 demo）
+
+1. **先開 iPhone 熱點**，停在「個人熱點」畫面。熱點要比樹莓派先開，原因見下面「開機順序」。
+2. 炸彈盒接電：行動電源 A 口接樹莓派、B 口接電源軌；Mega 的 USB 接樹莓派（先接、後接都可以）。
+3. 等大約 1 分鐘：樹莓派開機、服務啟動、Mega 握手完成後，TM1637 會顯示 `05:00`。
+4. PC 連熱點，Unity 的 Server Address 填 `172.20.10.14`，按 Play，VR 顯示 `05:00`。
+5. 在 Unity 按 Start 開局。
+
+連不上時：PC `ping -4 172.20.10.14` 不通，就是網路問題（見下面的開機順序）；通了但 VR 還是 `--:--`，就看 log（見下面「看 log」）。
+
+### 開機順序
+
+- **熱點要比樹莓派先開。** 樹莓派開機時找不到熱點，附近又有實驗室的 `MIRAI609`，就會連過去，之後熱點才開也不會自己換回來，Unity 就連不到 `172.20.10.14`。補救：用網路線連進去（`ssh rpi-class@192.168.222.222`）執行 `sudo nmcli connection up iPhoneOuO`，或者先開熱點再重開樹莓派。附近沒有 `MIRAI609` 的話，樹莓派通常會在熱點出現後自己連上，但可能要等一兩分鐘。
+- 伺服器不在乎樹莓派連的是哪個網路：樹莓派一連上熱點，Unity 送 `HELLO` 就能用，不用重開服務。
+- **Mega 晚接、中途拔插都沒關係。** Mega 沒接時，log 會印一次 `arduino 打不開 …（每 1 秒重試）`；插上之後約 1 秒開埠，再等 2 秒握手，不用重開服務。
+
+### 看 log
+
+```bash
+journalctl -u cross-defuse -f                 # 即時看（Ctrl+C 離開，服務不會停）
+journalctl -u cross-defuse -b                 # 這次開機以來的全部
+journalctl -u cross-defuse --since "10 min ago"
+systemctl status cross-defuse --no-pager      # 有沒有在跑、重開過幾次、最後幾行 log
+ls -t logs/ | head -3                         # 每次啟動一個檔，最新的在最上面
+less logs/$(ls -t logs/ | head -1)            # 檔案裡連 STATE、POT 都有（DEBUG），journal 只有 INFO
+```
+
+- `journalctl` 看不到東西時加 `sudo`。
+- 樹莓派沒有時鐘電池，要等連上有網路的熱點對時以後，時間才會準。沒網路時，log 的時間可能停在上次關機附近，要對時間的話看 `journalctl` 的開機紀錄（`-b`）。
+- `systemctl status` 顯示 `failed`（`start-limit-hit`），代表 120 秒內重開了 10 次都起不來，通常是 `config.yaml` 寫錯。先看 `journalctl -u cross-defuse -n 30` 找原因，改好以後執行 `sudo systemctl reset-failed cross-defuse && sudo systemctl start cross-defuse`。
+
+### 暫時停掉服務、改成手動跑（例如要用遙控器 `--debug`）
+
+```bash
+sudo systemctl stop cross-defuse               # 停掉背景的伺服器（重開機之前不會再自己起來）
+cd ~/cross-defuse/rpi-server && source .venv/bin/activate
+python server.py --debug                       # 手動跑，可以用 fake_unity --remote；要假 Arduino 再加 --arduino socket://127.0.0.1:7000
+# 用完按 Ctrl+C，再把服務開回來：
+sudo systemctl start cross-defuse
+```
+
+- 沒有先停服務就手動跑，會看到 `開不了 UDP port 5005 … 先 sudo systemctl stop cross-defuse`。
+- `stop` 的效果只維持到下次開機。整段時間都不想讓它自動啟動：`sudo systemctl disable --now cross-defuse`；恢復：`sudo systemctl enable --now cross-defuse`。
+- `python -m pytest` 在服務執行中也可以跑：測試用的都是自己的 port。
+
+### 關機
+
+SSH 進去執行 `sudo poweroff`，等樹莓派的綠燈不再閃，才拔行動電源。直接拔電可能弄壞 SD 卡。
+
+### 部署驗收（⑥）
+
+- **斷電重開**：`sudo poweroff` → 拔電 → 先開熱點再接電 → **不要 SSH**，Unity 直接 Play，要顯示 `05:00` 而且能 Start。
+- **被 kill 會自己重開**（在 `IDLE` 測。伺服器重開＝這局的狀態沒了，要重新 Start）：
+  ```bash
+  systemctl show -p MainPID -p NRestarts cross-defuse     # 記下 PID 和次數
+  sudo kill $(systemctl show -p MainPID --value cross-defuse)      # SIGTERM
+  sleep 4; systemctl show -p MainPID -p NRestarts cross-defuse     # PID 換了、NRestarts +1
+  sudo kill -9 $(systemctl show -p MainPID --value cross-defuse)   # 當掉的情況
+  sleep 4; systemctl show -p MainPID -p NRestarts cross-defuse
+  ```
+  每次 kill 之後，log 會出現新的「伺服器啟動」。Mega 會被重新開埠（會重開一次），2 秒後握手；Unity 1 秒沒收到 `STATE` 會重送 `HELLO`，VR 回到 `05:00`。`sudo systemctl stop` 停掉的不會重開，這是正常的。
+
+### 電源實測（全部模組接上）
+
+1. 行動電源充飽電。A 口（5V 3A）接樹莓派，B 口經轉接板接電源軌，不接原廠變壓器。
+2. 開機後另開一個 SSH 終端機，一直看著：`watch -n 2 'vcgencmd get_throttled; vcgencmd measure_temp'`。
+3. 玩一整局：方向鈕移動平台、按鈕、同步鎖（SG90 跟著 VR 拉桿轉）、拔線。結束時 `get_throttled` 要是 `0x0`。`0x50000` 代表開機以來曾經電壓不足，`0x50005` 代表現在就不足。
+4. **低電流自動斷電**：開機後停在 `IDLE`，什麼都不碰，靜置 10 分鐘，每隔幾分鐘看一次 TM1637、點矩陣、LCD 還亮不亮；一局結束後（`OVER`）也照樣放 10 分鐘。電源軌平常只吃約 30 mA，B 口比較容易被行動電源當成沒在用而關掉。這時模組會全暗，但樹莓派和 Mega 還在跑。發生的話，換一顆有「小電流模式」的行動電源，或在電源軌加一個固定負載（見 `hardware/README.md`「行動電源怎麼選」）。
 
 ## 設定檔
 
@@ -294,6 +388,7 @@ python -m pytest
 - `tests/test_mapgen.py`：地圖生成（1000 個種子都合格：起點是空格、只有一個 `E`、有安全路線、最短路上有尖刺球）與平台移動（尖刺球格照常移動、撞牆不動）。
 - `tests/test_tools.py`：假程式的快捷鍵（假 Unity 的 `start` 送 `START,<seq>`；`pot`／`lever`／`aim`，`aim` 送的值一定在 ±0.5 格內；`cut N` 照 `CFG,WIRES` 判對錯）、地圖顯示、`STATE`／`POT` 不洗版。
 - `tests/test_links.py`、`tests/test_server.py`：用本機 socket 假裝 Arduino 和 PC。`test_links.py` 也測探測（有回 `ACK,HELLO` 時照間隔送、不重開；不回或只回別的行時逾時才重新開埠、馬上重新握手；間隔設 0 不探測）。`test_server.py` 會送中文、亂碼位元組、故意讓遊戲邏輯丟例外，也會用 2 秒的倒數跑完整一局（握手 → `START`（`--seed` 固定地圖）→ `DIR` 移動平台 → 失誤 → 重送 → `GAME_OVER` → `HELLO` 補抓到平台現在的位置），再測一次 `START` → `RESET`，以及同步鎖從頭到尾（走到 `E` → 解完模組 → `SYNC` → `POT` 轉送與重送、`LEVER` 只轉一次 → `STAGE,DEFUSE` → 拔對線 → `GAME_OVER,WIN,DEFUSED`），以及遊戲中假 Arduino 卡住 → 重新開埠 → 補送整局、PC 的 `STATE` 沒斷，約 17 秒跑完。
+- `tests/test_deploy.py`：`deploy/cross-defuse.service` 的內容（用 `.venv` 跑、不加 `--debug`、`Restart=always`、dialout、開機啟動）；另外把 `server.py` 開成子行程，測 SIGTERM 會正常結束（記一行 log、結束碼 0；Windows 跳過），以及 UDP port 被佔用時提示先停掉服務。
 
 ## 架構
 
@@ -325,4 +420,5 @@ python -m pytest
 | `tools/keys.py` | 兩支假程式共用的快捷鍵 |
 | `tests/` | pytest |
 | `config.example.yaml` | 設定檔範本 |
+| `deploy/cross-defuse.service` | systemd 服務檔：樹莓派開機自動啟動、結束了自動重開（見「正式部署」） |
 | `requirements.txt`／`requirements-dev.txt` | Python 套件 |

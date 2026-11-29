@@ -8,6 +8,8 @@
     python server.py --seed 42                         # 固定地圖（同一個種子、同樣的開局順序＝同樣的地圖）
 
 正式開局、重開由 Unity 送 START,<seq>／RESET,<seq>（PROTOCOL 4.8），不用加 --debug。
+樹莓派上平常由 systemd 的 cross-defuse 服務在背景執行（deploy/cross-defuse.service）；
+要手動跑之前先 sudo systemctl stop cross-defuse，不然 UDP port 會被佔用。
 
 指令格式見 protocol/PROTOCOL.md；架構說明見 rpi-server/README.md。
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import logging
 import queue
+import signal
 import sys
 import threading
 import time
@@ -108,6 +111,7 @@ class Server:
                  seed: int | None = None) -> None:
         self.events: queue.Queue = queue.Queue()
         self._stop = threading.Event()
+        self._stop_reason = ""
         self.game = Game(GameConfig.from_config(cfg, debug=debug, seed=seed))
 
         net = cfg.get("network", {})
@@ -158,13 +162,17 @@ class Server:
                 self.dispatch(out)
         except KeyboardInterrupt:
             log.info("收到 Ctrl+C，結束")
+        else:
+            if self._stop_reason:
+                log.info("%s，結束", self._stop_reason)
         finally:
             self.udp.close()
             for link in self.serials.values():
                 link.close()
 
-    def stop(self) -> None:
-        """讓 run() 結束（測試用；平常按 Ctrl+C）。"""
+    def stop(self, reason: str = "") -> None:
+        """讓 run() 結束：手動跑時按 Ctrl+C；systemd（systemctl stop、kill）送 SIGTERM 時由 main() 呼叫。"""
+        self._stop_reason = reason
         self._stop.set()
 
     @staticmethod
@@ -252,6 +260,14 @@ def main(argv: list[str] | None = None) -> None:
         server = Server(cfg, args.arduino, debug=args.debug, seed=args.seed)
     except ValueError as exc:  # 例如 features.platform_input 填錯
         raise SystemExit(f"設定檔有誤：{exc}") from exc
+    except OSError as exc:  # UDP port 被佔用：通常是背景的 systemd 服務還在跑
+        port = cfg.get("network", {}).get("listen_port", 5005)
+        log.error("開不了 UDP port %s：%s", port, exc)
+        raise SystemExit(f"開不了 UDP port {port}（{exc}）。另一支伺服器還在跑？"
+                         "樹莓派上先 sudo systemctl stop cross-defuse 再手動執行") from exc
+
+    # systemctl stop、kill 送的是 SIGTERM：停主迴圈、關連線，正常結束（log 會記一行）
+    signal.signal(signal.SIGTERM, lambda signum, frame: server.stop("收到 SIGTERM（systemctl stop 或 kill）"))
     server.run()
 
 
