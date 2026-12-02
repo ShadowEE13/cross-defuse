@@ -80,8 +80,12 @@ public sealed class ServerCountdown : MonoBehaviour
     public int LeverPosition { get; private set; }
     // 樹莓派透過 STATE 提供的本局失誤次數。
     public int StrikeCount { get; private set; }
-    // GAME_OVER 提供的結果文字。尚未收到時為 null。
-    public string RoundResult { get; private set; }
+    // GAME_OVER 提供勝負與原因。尚未收到結果時，原因為 null。
+    public bool RoundWon { get; private set; }
+    public string RoundEndReason { get; private set; }
+    public string RoundResult => RoundEndReason == null
+        ? null
+        : RoundWon ? "Round won" : $"Round lost ({RoundEndReason})";
     public bool CanMoveLever => IsConnected && stage == "SYNC";
 
     // 用最近一次有效 STATE 的時間判斷連線，因為 UDP 本身沒有持續連線的狀態。
@@ -116,7 +120,8 @@ public sealed class ServerCountdown : MonoBehaviour
         PotTarget = null;
         PotPosition = null;
         LeverPosition = 0;
-        RoundResult = null;
+        RoundWon = false;
+        RoundEndReason = null;
         reportedSocketErrors.Clear();
         platformRider = movingPlatform != null ? movingPlatform.GetComponent<PlatformRider>() : null;
         if (platformRider != null)
@@ -165,7 +170,7 @@ public sealed class ServerCountdown : MonoBehaviour
         // HELLO 也會請伺服器補送遺失的地圖、同步鎖目標或本局結果，共用每秒一次的間隔。
         bool needsRoundData = (stage == "EXPLORE" && mapGrid != null && !mapGrid.HasMap) ||
                               (stage == "SYNC" && !PotTarget.HasValue) ||
-                              (stage == "OVER" && RoundResult == null);
+                              (stage == "OVER" && RoundEndReason == null);
         if ((now - lastStateAt >= HelloInterval || needsRoundData) && now >= nextHelloAt)
         {
             nextHelloAt = now + HelloInterval;
@@ -374,12 +379,10 @@ public sealed class ServerCountdown : MonoBehaviour
         {
             // 例如 GAME_OVER,WIN,DEFUSED 或 GAME_OVER,LOSE,WIRE。
             string[] fields = line.Split(',');
-            if (fields.Length == 3 && fields[2].Length > 0)
+            if (fields.Length == 3 && fields[2].Length > 0 && (fields[1] == "WIN" || fields[1] == "LOSE"))
             {
-                if (fields[1] == "WIN")
-                    RoundResult = "Round won";
-                else if (fields[1] == "LOSE")
-                    RoundResult = $"Round lost ({fields[2]})";
+                RoundWon = fields[1] == "WIN";
+                RoundEndReason = fields[2];
             }
             return;
         }
@@ -430,7 +433,8 @@ public sealed class ServerCountdown : MonoBehaviour
         // 回到待機或開啟下一局後，清掉上一局的結果。
         if (nextStage == "IDLE" || (stage == "OVER" && nextStage != "OVER"))
         {
-            RoundResult = null;
+            RoundWon = false;
+            RoundEndReason = null;
             if (platformRider != null)
                 platformRider.ResetRound();
         }

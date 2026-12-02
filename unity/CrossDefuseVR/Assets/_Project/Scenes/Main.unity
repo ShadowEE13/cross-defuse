@@ -1075,6 +1075,7 @@ GameObject:
   - component: {fileID: 1109628359}
   - component: {fileID: 1109628362}
   - component: {fileID: 1109628363}
+  - component: {fileID: 1109628364}
   m_Layer: 0
   m_Name: CountdownText
   m_TagString: Untagged
@@ -1272,6 +1273,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: dd3521d01f616ce4985d519bba957557, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::DesktopRoundControls
+--- !u!114 &1109628364
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1109628358}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d45fca79d1bafd74684b4ab863e77e8f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WorldRoundResult
+  viewDistance: 1.6
 --- !u!4 &1245362196 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 1767192434, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
