@@ -118,6 +118,8 @@ public sealed class ServerCountdown : MonoBehaviour
         platformRider = movingPlatform != null ? movingPlatform.GetComponent<PlatformRider>() : null;
         if (platformRider != null)
             platformRider.ResetRound();
+        if (mapGrid != null)
+            mapGrid.ForgetMap();
 
         // TryParse 回傳是否轉換成功，out 把轉換後的 IP 存到 address。
         // 前面的 ! 反轉結果。解析失敗時，|| 會直接成立，右側就不會讀取 address.AddressFamily。
@@ -157,8 +159,9 @@ public sealed class ServerCountdown : MonoBehaviour
             ReportSocketError(exception);
         }
 
-        // HELLO 也會請伺服器補送遺失的同步鎖目標或本局結果，共用每秒一次的間隔。
-        bool needsRoundData = (stage == "SYNC" && !PotTarget.HasValue) ||
+        // HELLO 也會請伺服器補送遺失的地圖、同步鎖目標或本局結果，共用每秒一次的間隔。
+        bool needsRoundData = (stage == "EXPLORE" && mapGrid != null && !mapGrid.HasMap) ||
+                              (stage == "SYNC" && !PotTarget.HasValue) ||
                               (stage == "OVER" && RoundResult == null);
         if ((now - lastStateAt >= HelloInterval || needsRoundData) && now >= nextHelloAt)
         {
@@ -414,6 +417,9 @@ public sealed class ServerCountdown : MonoBehaviour
 
         if (nextStage == "IDLE" || nextStage == "OVER")
         {
+            if (mapGrid != null)
+                mapGrid.ForgetMap();
+
             PotTarget = null;
             PotPosition = null;
             LeverPosition = 0;

@@ -9,6 +9,9 @@ public sealed class MapGrid : MonoBehaviour
     // tiles[i] 存第 i 格的 Renderer，讓之後收到新地圖時能直接更新顏色。
     // 陣列索引跟 MAP 字串的字元順序相同：從左到右，再由上往下。
     private Renderer[] tiles;
+    // 這局的 64 個格子字元，讓線索能查到自己的位置。
+    private string currentCells;
+    public bool HasMap => currentCells != null;
 
     public void ShowMap(string cells)
     {
@@ -17,6 +20,7 @@ public sealed class MapGrid : MonoBehaviour
         if (cells == null || cells.Length != Size * Size)
             return;
 
+        currentCells = cells;
         // 第一次才建立方塊。之後收到新一局的 MAP，沿用這 64 個方塊。
         if (tiles == null)
             CreateTiles();
@@ -32,6 +36,19 @@ public sealed class MapGrid : MonoBehaviour
             colors.SetColor("_BaseColor", color);
             tiles[index].SetPropertyBlock(colors);
         }
+    }
+
+    public void ForgetMap()
+    {
+        currentCells = null;
+    }
+
+    public bool TryGetCellCenter(char symbol, out Vector3 center)
+    {
+        // IndexOf 回傳符號在 MAP 裡的索引。找不到或還沒收到 MAP 時，回傳 false。
+        int index = currentCells?.IndexOf(symbol) ?? -1;
+        center = index >= 0 ? tiles[index].transform.position : Vector3.zero;
+        return index >= 0;
     }
 
     private void CreateTiles()
