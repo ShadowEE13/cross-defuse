@@ -5,6 +5,9 @@ public sealed class MapGrid : MonoBehaviour
 {
     // Size 是每一邊的格數。8 欄 × 8 列，總共 64 格。
     internal const int Size = 8;
+    // 相鄰格子中心的距離，讓 1.65 公尺寬的平台能放進 1.8 公尺的格子。
+    internal const float CellSpacing = 1.8f;
+    private const float TileWidth = CellSpacing - 0.04f;
 
     // tiles[i] 存第 i 格的 Renderer，讓之後收到新地圖時能直接更新顏色。
     // 陣列索引跟 MAP 字串的字元順序相同：從左到右，再由上往下。
@@ -12,12 +15,18 @@ public sealed class MapGrid : MonoBehaviour
     // 這局的 64 個格子字元，讓線索能查到自己的位置。
     private string currentCells;
     public bool HasMap => currentCells != null;
+    private TrapField trapField;
+
+    private void Awake()
+    {
+        trapField = GetComponent<TrapField>();
+    }
 
     public void ShowMap(string cells)
     {
         // cells 只存 MAP 最後一段的格子字串，不包含 MAP、寬度或高度。
         // 每個字元代表一格，例如 '.' 是普通格，'E' 是出口。
-        if (cells == null || cells.Length != Size * Size)
+        if (cells == null || cells.Length != Size * Size || cells == currentCells)
             return;
 
         currentCells = cells;
@@ -36,11 +45,16 @@ public sealed class MapGrid : MonoBehaviour
             colors.SetColor("_BaseColor", color);
             tiles[index].SetPropertyBlock(colors);
         }
+
+        if (trapField != null)
+            trapField.ShowMap(cells);
     }
 
     public void ForgetMap()
     {
         currentCells = null;
+        if (trapField != null)
+            trapField.ClearMap();
     }
 
     public bool TryGetCellCenter(char symbol, out Vector3 center)
@@ -49,6 +63,14 @@ public sealed class MapGrid : MonoBehaviour
         int index = currentCells?.IndexOf(symbol) ?? -1;
         center = index >= 0 ? tiles[index].transform.position : Vector3.zero;
         return index >= 0;
+    }
+
+    internal static Vector3 CellLocalPosition(int x, int y, float height)
+    {
+        // 八欄以 X = 0 為中心。最底一列仍在 Z = 2，往上一列增加一個格距。
+        float worldX = (x - (Size - 1) / 2f) * CellSpacing;
+        float worldZ = 2f + (Size - 1 - y) * CellSpacing;
+        return new Vector3(worldX, height, worldZ);
     }
 
     private void CreateTiles()
@@ -69,14 +91,12 @@ public sealed class MapGrid : MonoBehaviour
             tile.name = $"Tile {x},{y}";
             tile.transform.SetParent(transform, false);
 
-            // 與 Moving Platform 使用相同的座標換算。
-            // x - 3.5 讓八欄在 Unity 的 X = 0 兩側置中。9 - y 讓最底一列
-            // 落在 Z = 2，地圖往上一列時 Z 增加 1。Unity 的 Y 是地板高度。
-            tile.transform.localPosition = new Vector3(x - 3.5f, 0.01f, 9f - y);
+            // 與平台及尖刺球共用相同的格子座標，讓畫面上的物件保持對齊。
+            tile.transform.localPosition = CellLocalPosition(x, y, 0.01f);
 
-            // 每格間距是 1，方塊寬 0.96，留下 0.04 的縫讓格線看得清楚。
+            // 格子之間留 0.04 公尺的縫，方便看出格線。
             // 方塊厚 0.02，中心在 Y = 0.01，所以底面剛好貼地。
-            tile.transform.localScale = new Vector3(0.96f, 0.02f, 0.96f);
+            tile.transform.localScale = new Vector3(TileWidth, 0.02f, TileWidth);
 
             // 格子只用來顯示地圖，沿用場景原有的地板碰撞。
             tile.GetComponent<BoxCollider>().enabled = false;

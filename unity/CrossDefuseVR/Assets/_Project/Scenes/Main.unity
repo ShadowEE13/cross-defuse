@@ -317,6 +317,7 @@ GameObject:
   - component: {fileID: 108177147}
   - component: {fileID: 108177148}
   - component: {fileID: 108177149}
+  - component: {fileID: 108177150}
   m_Layer: 0
   m_Name: MapRoot
   m_TagString: Untagged
@@ -367,6 +368,31 @@ MonoBehaviour:
   platform: {fileID: 1294801909}
   buttonClue: {fileID: 687042575}
   wireClue: {fileID: 706747085}
+--- !u!114 &108177150
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 108177146}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 55d52a0cd25a659439c984db94432509, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TrapField
+  pattern: 0
+  cycleSeconds: 3
+  travelFraction: 0.5
+  centerHeight: 1.15
+  bobDistance: 0.6
+  spinDegreesPerSecond: 80
+  bodyRadius: 0.14
+  spikeLength: 0.105
+  bodyColor: {r: 0.55, g: 0.08, b: 0.035, a: 1}
+  spikeColor: {r: 1, g: 0.55, b: 0.16, a: 1}
+  playerBody: {fileID: 2113224725}
+  server: {fileID: 1109628362}
+  invulnerabilitySeconds: 2
 --- !u!1 &299639867
 GameObject:
   m_ObjectHideFlags: 0
@@ -1596,7 +1622,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0.1, z: 2}
-  m_LocalScale: {x: 0.9, y: 0.2, z: 0.9}
+  m_LocalScale: {x: 1.65, y: 0.2, z: 1.65}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1016915004}
@@ -1738,6 +1764,11 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!143 &2113224725 stripped
+CharacterController:
+  m_CorrespondingSourceObject: {fileID: 6232745470614056090, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
+  m_PrefabInstance: {fileID: 441087506}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

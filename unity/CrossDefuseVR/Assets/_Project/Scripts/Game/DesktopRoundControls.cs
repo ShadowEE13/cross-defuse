@@ -83,7 +83,7 @@ public sealed class DesktopRoundControls : MonoBehaviour
             case "IDLE":
                 return "Ready to start";
             case "EXPLORE":
-                return "Explore: reach the exit and solve the button";
+                return $"Explore: find the clue and exit  |  Strikes: {server.StrikeCount}";
             case "SYNC":
                 return "Sync lock: align the knob and lever";
             case "DEFUSE":

@@ -78,6 +78,8 @@ public sealed class ServerCountdown : MonoBehaviour
     public int? PotTarget { get; private set; }
     public int? PotPosition { get; private set; }
     public int LeverPosition { get; private set; }
+    // 樹莓派透過 STATE 提供的本局失誤次數。
+    public int StrikeCount { get; private set; }
     // GAME_OVER 提供的結果文字。尚未收到時為 null。
     public string RoundResult { get; private set; }
     public bool CanMoveLever => IsConnected && stage == "SYNC";
@@ -109,6 +111,7 @@ public sealed class ServerCountdown : MonoBehaviour
         lastStateAt = float.NegativeInfinity;
         stage = null;
         solvedMask = 0;
+        StrikeCount = 0;
         pendingCommand = null;
         PotTarget = null;
         PotPosition = null;
@@ -204,20 +207,36 @@ public sealed class ServerCountdown : MonoBehaviour
         return CanResetRound && TryQueueCommand("RESET", physicalResetConfirmed);
     }
 
+    public bool TryReportTrapHit()
+    {
+        // 只有探索階段能回報陷阱碰撞。已有一筆在等 ACK 時，保留原來的指令。
+        if (!IsConnected || IsCommandPending || stage != "EXPLORE")
+            return false;
+
+        QueueReliableCommand("FAIL", "TRAP");
+        return true;
+    }
+
     // command 存放指令名稱 START 或 RESET，稍後會加上序號組成封包。
     private bool TryQueueCommand(string command, bool physicalResetConfirmed)
     {
         if (RequiresPhysicalResetConfirmation && !physicalResetConfirmed)
             return false;
 
-        // 封包格式為 START,<序號> 或 RESET,<序號>，最後加換行。下一次 Update 可立即送出。
+        QueueReliableCommand(command);
+        return true;
+    }
+
+    private void QueueReliableCommand(string command, string argument = null)
+    {
+        // START 和 RESET 只帶序號，陷阱失誤多一段 TRAP，例如 FAIL,123,TRAP。
         // 後置 ++ 先把目前的 nextSequence 指派給 pendingSequence，再把 nextSequence 加一。
         // $ 開頭的字串會把大括號內的值填進字串，Invariant 讓組出的封包使用固定文化設定。
         pendingSequence = nextSequence++;
-        pendingCommand = Encoding.ASCII.GetBytes(FormattableString.Invariant($"{command},{pendingSequence}\n"));
+        string suffix = argument == null ? string.Empty : "," + argument;
+        pendingCommand = Encoding.ASCII.GetBytes(FormattableString.Invariant($"{command},{pendingSequence}{suffix}\n"));
         commandAttempts = 0;
         nextCommandAt = Time.unscaledTime;
-        return true;
     }
 
     private void UpdatePendingCommand(float now)
@@ -372,12 +391,12 @@ public sealed class ServerCountdown : MonoBehaviour
     private void ApplyState(string line, float now)
     {
         // STATE 共有七段。這裡讀取剩餘秒數、已解模組的位元遮罩，以及目前的遊戲階段。
-        // fields[1] 是剩餘秒數字串，fields[3] 是已解遮罩字串，fields[4] 是階段。
-        // TryParse 將 fields[1]、fields[3] 轉成整數後分別存到 seconds、mask。
+        // fields[1] 是秒數、fields[2] 是失誤次數、fields[3] 是已解遮罩，fields[4] 是階段。
         string[] fields = line.Split(',');
         // 任何一項檢查失敗就直接 return。|| 會先檢查長度，長度不符時就不取欄位。
         if (fields.Length != 7 ||
             !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) ||
+            !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int strikes) ||
             !int.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out int mask))
             return;
 
@@ -385,6 +404,7 @@ public sealed class ServerCountdown : MonoBehaviour
         lastStateAt = now;
         ApplyStage(fields[4]);
         solvedMask = mask;
+        StrikeCount = strikes;
         // 遊戲中的 STATE 也帶平台座標，開局時可定位玩家，之後可補回漏掉的 POS。
         if (platformRider != null && stage != "IDLE" && stage != "OVER" &&
             int.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out int x) &&
@@ -434,7 +454,7 @@ public sealed class ServerCountdown : MonoBehaviour
     private void MovePlatformTo(int x, int y)
     {
         // 地圖的欄、列對應 Unity 的 X、Z。Y 保留平台原本的高度。
-        var position = new Vector3(x - 3.5f, movingPlatform.localPosition.y, 9f - y);
+        Vector3 position = MapGrid.CellLocalPosition(x, y, movingPlatform.localPosition.y);
         if (platformRider != null)
             platformRider.SetTarget(position);
         else
