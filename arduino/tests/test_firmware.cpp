@@ -2,6 +2,7 @@
 // 執行：bash arduino/tests/run.sh
 #include <cstdio>
 #include <string>
+#include <vector>
 #include "Arduino.h"
 
 // 把草稿碼本身編進來（setup／loop）
@@ -420,15 +421,10 @@ static void test_countdown_and_sound() {
   CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == LOW);
   CHECK(mock::tone_calls == calls && mock::tone_freq == 0);
 
-  // STRIKE：響兩聲 800 Hz
+  // STRIKE：失誤音效（低高交替；第 2 次比較急，細節在 test_sounds）
   sendAt(4000, "STRIKE,2");
-  CHECK(mock::tone_freq == 800);
-  runUntil(4130);
-  CHECK(mock::tone_freq == 0);               // 中間停頓
-  runUntil(4210);
-  CHECK(mock::tone_freq == 800);
-  runUntil(4400);
-  CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 2 && mock::tone_freq != 0);
+
   // 第 2 顆失誤燈：先快閃 0.6 秒再恆亮
   bool sawOn = false, sawOff = false;
   for (uint32_t t = 4410; t < 4590; t += 10) {
@@ -437,6 +433,7 @@ static void test_countdown_and_sound() {
   }
   CHECK(sawOn && sawOff);
   runUntil(4700);
+  CHECK(soundPlaying() == Sound::NONE && mock::tone_freq == 0);   // 失誤音效 0.5 秒內播完
   CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == HIGH &&
         mock::pin_value[PIN_STRIKE_LED_3] == LOW);
   CHECK(mock::lcd_rows[1] == "SERIAL 4827     ");
@@ -446,20 +443,21 @@ static void test_countdown_and_sound() {
   runUntil(5200);
   CHECK(mock::lcd_rows[0] == "LEVER TARGET 6  ");
 
-  // 最後 10 秒每秒滴一聲
+  // 最後 10 秒：換秒滴一聲、秒中間再一聲（10–6 秒每 0.5 秒）
   sendAt(6000, "STATE,11,2,7,DEFUSE,3,0");
   runUntil(6200);
   CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
   CHECK(mock::tm_text == "00:11");
+  runUntil(6800);                            // 進 DEFUSE 的音效播完
   calls = mock::tone_calls;
   runUntil(7010);
   CHECK(mock::tm_text == "00:10" && mock::tone_calls == calls + 1);
   runUntil(8010);
-  CHECK(mock::tone_calls == calls + 2);
+  CHECK(mock::tone_calls == calls + 3);
 
   // 拔對線：拉桿解鎖、開蓋各響一聲提示，LCD 換字，倒數照跑
   sendAt(8200, "STAGE,UNLOCK");
-  CHECK(mock::tone_freq == 1319);
+  CHECK(soundPlaying() == Sound::CHIME);
   runUntil(8380);
   CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
   sendAt(8400, "STAGE,FINAL");
@@ -468,7 +466,7 @@ static void test_countdown_and_sound() {
 
   // 爆炸：低音、倒數停住並閃爍
   sendAt(8500, "GAME_OVER,LOSE,WIRE");
-  CHECK(mock::tone_freq == 220);
+  CHECK(soundPlaying() == Sound::LOSE && mock::tone_freq != 0);
   runUntil(8590);
   CHECK(mock::lcd_rows[0] == "BOOM            ");
   bool sawBlank = false, sawTime = false;
@@ -482,7 +480,7 @@ static void test_countdown_and_sound() {
   // 新的一局贏了：上升音、倒數恆亮
   sendAt(12000, "GAME_START,300");
   sendAt(13000, "GAME_OVER,WIN,DEFUSED");
-  CHECK(mock::tone_freq == 1047);
+  CHECK(soundPlaying() == Sound::WIN && mock::tone_freq != 0);
   runUntil(13200);                           // LCD 一輪只寫 1 個字（⑦），整行換字約 20 輪
   CHECK(mock::lcd_rows[0] == "DEFUSED         ");
   std::string shown = mock::tm_text;
@@ -862,7 +860,7 @@ static void test_reset_to_idle() {
   runUntil(1000);
   CHECK(mock::lcd_rows[1] == "SERIAL 4827     " && mock::pin_value[PIN_STRIKE_LED_1] == HIGH);
   sendAt(1100, "GAME_OVER,LOSE,TIME");
-  CHECK(mock::tone_freq == 220 && soundPlaying() == Sound::LOSE);
+  CHECK(mock::tone_freq != 0 && soundPlaying() == Sound::LOSE);
   runUntil(1300);
   sendAt(1305, "STAGE,IDLE");
   CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);   // 爆炸音效馬上停
@@ -981,6 +979,7 @@ static void test_button() {
   newRound("CFG,BUTTON,TAP,B,4");
   CHECK(holdButton(300) == 'B');
   CHECK(count(Serial.out, "SOLVED,") == 1 && count(Serial.out, ",BUTTON") == 1);
+  CHECK(soundLastStarted() == Sound::BUTTON_OK);      // ⑧：Arduino 自己送 SOLVED 時兩音上升
   CHECK(rgbColor() == '-');
   // 解除後自己鎖住（不等 STATE 的 solved_mask）：再按不亮、不送
   Serial.out.clear();
@@ -1656,6 +1655,266 @@ static void test_finale() {
 }
 #endif
 
+#if ENABLE_COUNTDOWN
+// ================= ⑧ 音效 =================
+struct Played {
+  Sound s;
+  uint32_t t;
+  uint8_t p;
+};
+// 跑到 until，記下這段時間開始播的音效
+static std::vector<Played> record(uint32_t until) {
+  std::vector<Played> v;
+  uint32_t n = soundStarts();
+  while (millis() < until) {
+    mock::now_ms += 5;
+    loop();
+    if (soundStarts() != n) {
+      n = soundStarts();
+      v.push_back({soundLastStarted(), soundStartedAt(), soundLastParam()});
+    }
+  }
+  return v;
+}
+static size_t countOf(const std::vector<Played> &v, Sound s) {
+  size_t n = 0;
+  for (const Played &p : v) n += p.s == s;
+  return n;
+}
+static uint32_t totalMs(Sound s, uint8_t param) {
+  uint32_t t = 0;
+  for (uint8_t i = 0; i < soundNoteCount(s, param); ++i) t += soundNote(s, param, i).ms;
+  return t;
+}
+static bool risingNotes(Sound s, uint8_t param, uint8_t first, uint8_t last) {
+  uint16_t prev = 0;
+  for (uint8_t i = first; i <= last; ++i) {
+    Note n = soundNote(s, param, i);
+    if (n.freq == 0) continue;
+    if (n.freq <= prev) return false;
+    prev = n.freq;
+  }
+  return true;
+}
+
+static void test_sound_shapes() {
+  // 開局：三短一長（長的那一聲最高、最長）
+  CHECK(soundNoteCount(Sound::START, 0) == 7);
+  for (uint8_t i : {0, 2, 4}) CHECK(soundNote(Sound::START, 0, i).freq > 0 && soundNote(Sound::START, 0, i).ms < 150);
+  for (uint8_t i : {1, 3, 5}) CHECK(soundNote(Sound::START, 0, i).freq == 0);
+  CHECK(soundNote(Sound::START, 0, 6).ms >= 500 && soundNote(Sound::START, 0, 6).freq > soundNote(Sound::START, 0, 0).freq);
+  // 好事：上升
+  CHECK(risingNotes(Sound::BUTTON_OK, 0, 0, 1) && soundNoteCount(Sound::BUTTON_OK, 0) == 2);
+  CHECK(risingNotes(Sound::CHIME, 0, 0, 1) && risingNotes(Sound::WIN, 0, 0, 3));
+  CHECK(risingNotes(Sound::DEFUSE_OK, 0, 0, 2) && soundNote(Sound::DEFUSE_OK, 0, 3).freq == 0);
+  // 倒數：很輕的那聲離共振點遠又短；29–11 秒音高漸升；對準音高漸升
+  CHECK(soundNote(Sound::TICK_SOFT, 0, 0).freq < soundNote(Sound::TICK, 0, 0).freq && soundNote(Sound::TICK_SOFT, 0, 0).ms <= 10);
+  for (uint8_t k = 0; k < 19; ++k) CHECK(soundNote(Sound::TICK_RISE, k + 1, 0).freq > soundNote(Sound::TICK_RISE, k, 0).freq);
+  CHECK(soundNote(Sound::TICK_RISE, 19, 0).freq == BUZZER_PEAK_HZ);
+  CHECK(soundNote(Sound::ALIGN, 1, 0).freq > soundNote(Sound::ALIGN, 0, 0).freq);
+  CHECK(soundNote(Sound::ALIGN, 200, 0).freq == soundNote(Sound::ALIGN, 250, 0).freq);   // 有上限
+  // 失誤：高低交替；第 2 次更急（更短的音、更多下）
+  for (uint8_t i = 0; i + 1 < soundNoteCount(Sound::STRIKE, 1); ++i)
+    CHECK(soundNote(Sound::STRIKE, 1, i).freq != soundNote(Sound::STRIKE, 1, i + 1).freq);
+  CHECK(soundNoteCount(Sound::STRIKE, 2) > soundNoteCount(Sound::STRIKE, 1));
+  CHECK(soundNote(Sound::STRIKE, 2, 0).ms < soundNote(Sound::STRIKE, 1, 0).ms);
+  // 爆炸：高音往下滑、相鄰兩階顫動
+  uint8_t ln = soundNoteCount(Sound::LOSE, 0);
+  CHECK(soundNote(Sound::LOSE, 0, 0).freq > 2 * soundNote(Sound::LOSE, 0, 30).freq);
+  CHECK(soundNote(Sound::LOSE, 0, 0).freq >= BUZZER_PEAK_HZ && soundNote(Sound::LOSE, 0, ln - 1).freq < BUZZER_PEAK_HZ / 5);
+  CHECK(totalMs(Sound::LOSE, 0) >= 1500 && totalMs(Sound::LOSE, 0) <= 3000);
+  // 平台移動：總長＝MOVE_SOUND_MS；先上滑、再兩個頻率交替、最後一聲是很短的喀
+  uint8_t mn = soundNoteCount(Sound::MOVE, 0);
+  CHECK(totalMs(Sound::MOVE, 0) == MOVE_SOUND_MS);
+  CHECK(risingNotes(Sound::MOVE, 0, 0, 5));
+  CHECK(soundNote(Sound::MOVE, 0, 6).freq != soundNote(Sound::MOVE, 0, 7).freq &&
+        soundNote(Sound::MOVE, 0, 6).freq == soundNote(Sound::MOVE, 0, 8).freq);
+  CHECK(soundNote(Sound::MOVE, 0, mn - 2).freq == 0 && soundNote(Sound::MOVE, 0, mn - 1).ms <= 20 &&
+        soundNote(Sound::MOVE, 0, mn - 1).freq > 0);
+  uint32_t riseGlide = 0;
+  for (uint8_t i = 0; i < mn - 2; ++i) riseGlide += soundNote(Sound::MOVE, 0, i).ms;
+  CHECK(riseGlide >= MOVE_SOUND_MS * 80 / 100 && riseGlide <= MOVE_SOUND_MS * 87 / 100);   // 上滑 150＋滑行約 700
+  CHECK(soundNoteCount(Sound::WARN, 2) == 3 && soundNoteCount(Sound::WARN, 3) == 5);
+}
+
+static void test_sound_events() {
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send("CFG,SERIAL,4827");
+  send(MAP88);
+  CHECK(send("POS,3,7") == "" && soundPlaying() == Sound::NONE);   // 開局前（IDLE）的 POS：不播
+  std::vector<Played> v;
+  sendAt(200, "GAME_START,300");
+  CHECK(soundLastStarted() == Sound::START);                       // 開局：三短一長
+  v = record(1500);
+  CHECK(v.empty());                                                // 300 那一秒不響、START 播完前不插隊
+  // 平台移動：EXPLORE 中 POS 真的變了才播；一樣的 POS、STATE 帶來的位置不播
+  runUntil(2100);
+  CHECK(send("POS,3,7") == "" && soundPlaying() == Sound::NONE);
+  send("POS,3,6");
+  CHECK(soundPlaying() == Sound::MOVE);
+  runUntil(millis() + MOVE_SOUND_MS + 30);
+  CHECK(soundPlaying() == Sound::NONE);
+  send("STATE,297,0,0,EXPLORE,3,5");
+  CHECK(soundLastStarted() == Sound::MOVE && soundPlaying() == Sound::NONE);
+  // 失誤會打斷移動音效；第 2 次的參數是 2
+  send("POS,3,4");
+  send("STRIKE,1");
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 1);
+  runUntil(millis() + 600);
+  send("STRIKE,2");
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 2);
+  // 低優先的音效不能打斷失誤
+  soundPlay(Sound::MOVE, millis());
+  soundPlay(Sound::ALIGN, millis());
+  soundPlay(Sound::TICK, millis());
+  CHECK(soundPlaying() == Sound::STRIKE);
+  runUntil(millis() + 600);
+  // 進 SYNC、進 DEFUSE
+  send("STAGE,SYNC");
+  CHECK(soundLastStarted() == Sound::SYNC_ENTER);
+  runUntil(millis() + 600);
+  send("STAGE,DEFUSE");
+  CHECK(soundLastStarted() == Sound::DEFUSE_OK);
+  runUntil(millis() + 900);
+  // 同一輪收到 STRIKE,3 和 GAME_OVER：爆炸優先；爆炸中再來的失誤不能打斷
+  Serial.in += "STRIKE,3\nGAME_OVER,LOSE,STRIKES\n";
+  mock::now_ms += 5;
+  loop();
+  CHECK(soundPlaying() == Sound::LOSE);
+  soundPlay(Sound::STRIKE, millis(), 1);
+  CHECK(soundPlaying() == Sound::LOSE);
+  // OVER 中的 POS（從 OVER 再開局前的開局資料）不播
+  runUntil(millis() + 3000);
+  send("POS,3,7");
+  CHECK(soundPlaying() == Sound::NONE);
+  send("STAGE,IDLE");
+}
+
+static void test_countdown_ticks() {
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send(MAP88);
+  send("POS,3,7");
+  sendAt(200, "GAME_START,300");
+  runUntil(1500);
+  // 300–121：每 5 秒很輕一聲（293 → 282：290、285）
+  Serial.in += "STATE,293,0,0,EXPLORE,3,7\n";       // 用 Serial.in 送：連送進去那一輪的音效也記下來
+  uint32_t t0 = millis();
+  std::vector<Played> v = record(t0 + 11000);
+  CHECK(countOf(v, Sound::TICK_SOFT) == 2 && v.size() == 2);
+  // 120–61：每 2 秒（123 → 114：120、118、116、114）
+  Serial.in += "STATE,123,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 10000 - 20);
+  CHECK(countOf(v, Sound::TICK) == 4 && countOf(v, Sound::TICK_SOFT) == 0);
+  // 62 → 58：62 每 2 秒那聲、60 警告兩聲、59、58 每秒
+  Serial.in += "STATE,62,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 5000 - 20);
+  CHECK(countOf(v, Sound::WARN) == 1 && countOf(v, Sound::TICK) == 3);
+  for (const Played &p : v) if (p.s == Sound::WARN) CHECK(p.p == 2);
+  // 31 → 28：31 每秒、30 警告三聲、29、28 音高漸升
+  Serial.in += "STATE,31,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 4000 - 20);
+  CHECK(countOf(v, Sound::TICK) == 1 && countOf(v, Sound::WARN) == 1 && countOf(v, Sound::TICK_RISE) == 2);
+  uint8_t lastP = 0;
+  for (const Played &p : v) {
+    if (p.s == Sound::WARN) CHECK(p.p == 3);
+    if (p.s == Sound::TICK_RISE) {
+      CHECK(p.p > lastP);
+      lastP = p.p;
+    }
+  }
+  // 11 → 0：11 音高最高的那聲；10–6 每 0.5 秒（10 聲）；5–1 每 0.25 秒（20 聲）；0 不響（等 GAME_OVER）
+  Serial.in += "STATE,11,0,0,EXPLORE,3,7\n";
+  uint32_t ts = millis();
+  v = record(ts + 12000);
+  CHECK(countOf(v, Sound::TICK_RISE) == 1 && countOf(v, Sound::TICK_FAST) == 30 && v.size() == 31);
+  // 間隔：10–6 秒是 500 ms、5–1 秒是 250 ms
+  bool spacing = true;
+  for (size_t i = 2; i < v.size(); ++i) {
+    uint32_t d = v[i].t - v[i - 1].t;
+    if (i <= 10 && (d < 495 || d > 505)) spacing = false;
+    if (i > 11 && (d < 245 || d > 255)) spacing = false;
+  }
+  CHECK(spacing);
+  // STATE 把秒數往回校正 1 秒（平常的誤差）：同一秒不重播
+  send("STATE,45,0,0,EXPLORE,3,7");                        // 往回跳很多：重新對時，45 這一秒不響
+  runUntil(millis() + 1500);                               // 44 響過
+  uint32_t n = soundStarts();
+  send("STATE,45,0,0,EXPLORE,3,7");                        // 45：只比 44 多 1 秒
+  runUntil(millis() + 900);
+  CHECK(soundStarts() == n);
+  runUntil(millis() + 200);                                // 又回到 44：不重播
+  CHECK(soundStarts() == n);
+  runUntil(millis() + 1000);                               // 43：照常響
+  CHECK(soundStarts() == n + 1 && soundLastStarted() == Sound::TICK);
+  // 被打斷後接回節奏：移動音效擋掉一聲，下一聲還是在換秒的那一刻
+  send("STATE,40,0,0,EXPLORE,3,7");
+  uint32_t base = millis();                                 // 40 秒那一刻
+  runUntil(base + 200);
+  Serial.in += "POS,3,6\n";                                // 移動音效 1 秒：39 秒那聲被擋掉
+  v = record(base + 3990);
+  CHECK(countOf(v, Sound::MOVE) == 1 && countOf(v, Sound::TICK) == 2);
+  for (const Played &p : v)
+    if (p.s == Sound::TICK) CHECK((p.t - base) % 1000 <= 5);
+  send("STAGE,IDLE");
+}
+
+#if ENABLE_SYNC
+static void test_sync_align_sound() {
+  boot();
+  // 找一個旋鈕位置，讓送出的 POT 在刻度 3 的 ±0.5 格內（33）
+  uint16_t raw = 0;
+  for (uint16_t r = 0; r < 1024; ++r)
+    if (potOf(r) == 33) raw = r;
+  mock::analog_value[PIN_SYNC_POT] = raw;
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send("CFG,SYNC,3,6");
+  sendAt(200, "GAME_START,300");
+  runUntil(1500);
+  send("LEVER,67");                                        // EXPLORE 時收到的 LEVER（樹莓派不會轉送，這裡故意送）：不算
+  send("STAGE,SYNC");
+  runUntil(millis() + 600);
+  // 旋鈕對了、這次 SYNC 還沒收到 LEVER：不響
+  std::vector<Played> v = record(millis() + 600);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  // 拉桿 67（刻度 6.03）：兩邊都對準 → 每 0.25 秒一聲、音高漸升
+  Serial.in += "LEVER,67\n";
+  uint32_t t0 = millis();
+  v = record(t0 + 1000 - 10);
+  CHECK(countOf(v, Sound::ALIGN) == 4);
+  uint8_t k = 0;
+  for (const Played &p : v)
+    if (p.s == Sound::ALIGN) CHECK(p.p == k++);
+  // ±0.5 格的邊界：73（刻度 6.57）不算、72（6.48）算
+  Serial.in += "LEVER,73\n";
+  v = record(millis() + 600);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  Serial.in += "LEVER,72\n";
+  v = record(millis() + 300);
+  CHECK(countOf(v, Sound::ALIGN) >= 1);
+  // 拉桿離開：停
+  send("LEVER,20");
+  v = record(millis() + 1000);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  // 回來：音高從頭開始
+  Serial.in += "LEVER,62\n";                               // 刻度 5.58：±0.5 格內
+  v = record(millis() + 300);
+  CHECK(countOf(v, Sound::ALIGN) >= 1 && v[0].p == 0);
+  // 進 DEFUSE：停
+  send("STAGE,DEFUSE");
+  runUntil(millis() + 900);
+  v = record(millis() + 1000);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  send("STAGE,IDLE");
+}
+#endif
+#endif
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -1689,6 +1948,14 @@ int main() {
 #endif
 #if ENABLE_FINALE
   test_finale();
+#endif
+#if ENABLE_COUNTDOWN
+  test_sound_shapes();
+  test_sound_events();
+  test_countdown_ticks();
+#if ENABLE_SYNC
+  test_sync_align_sound();
+#endif
 #endif
 #if ENABLE_SYNC
   test_sync();

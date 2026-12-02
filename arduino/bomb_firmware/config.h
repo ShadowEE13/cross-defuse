@@ -110,6 +110,24 @@
 #define MATRIX_FLIP        0    // 轉完還是左右相反就改 1
 #endif
 #define TM1637_BRIGHTNESS  4    // TM1637 亮度 0–7
+
+// ---- 蜂鳴器音效（⑧ 調整；音效內容在 sound.cpp，優先序見 sound.h）----
+#ifndef BUZZER_PEAK_HZ
+#define BUZZER_PEAK_HZ     2300 // 蜂鳴器最響的頻率：用 arduino/tools/buzzer_sweep 量出來後改這裡，所有音效跟著移
+#endif
+#define MOVE_SOUND_MS      1000 // 平台移動音效的總長（啟動上滑 15%＋滑行 70%＋到位喀）：和樹莓派 config.yaml 的 game.move_time_ms 一致
+// 倒數滴答的分段（剩幾秒）：
+#define TICK_SLOW_ABOVE_S  120  //   > 120 秒：每 TICK_SLOW_EVERY_S 秒很輕一聲
+#define TICK_SLOW_EVERY_S  5
+#define TICK_MID_ABOVE_S   60   //   61–120 秒：每 TICK_MID_EVERY_S 秒
+#define TICK_MID_EVERY_S   2
+#define TICK_WARN1_S       60   //   60 秒：警告兩聲；59–31 秒每秒
+#define TICK_WARN2_S       30   //   30 秒：警告三聲；29–11 秒每秒、音高漸升
+#define TICK_RISE_ABOVE_S  10   //   10–6 秒每 TICK_HALF_MS
+#define TICK_HALF_ABOVE_S  5    //   5–1 秒每 TICK_QUARTER_MS
+#define TICK_HALF_MS       500
+#define TICK_QUARTER_MS    250
+#define SYNC_ALIGN_TICK_MS 250  // 同步鎖兩邊都在 ±0.5 格內時每幾 ms 滴一聲（音高漸升；1.5 秒由樹莓派判）
 #ifndef TM1637_REFRESH_MS
 #define TM1637_REFRESH_MS  2000 // 每隔多久把 4 位數全部重寫一次（電源軌掉電後 TM1637 會清空，不重寫的話沒變的位數一直是暗的）
 #endif

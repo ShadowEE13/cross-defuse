@@ -30,7 +30,7 @@ enum : uint16_t {
   EV_STAGE      = 1 << 6,   // 階段改變（STAGE，或 STATE 帶來不同的階段）
   EV_STATE      = 1 << 7,
   EV_STRIKE     = 1 << 8,   // 失誤數改變（STRIKE，或 STATE 帶來不同的失誤數）：顯示要更新
-  //               1 << 9   v0.3 的 EV_TRAP（v0.4 刪掉 TRAP 訊息，④ 清掉）
+  EV_MOVED      = 1 << 9,   // EXPLORE 中收到 POS 指令、平台真的換了位置（平台移動音效；開局、補送的 POS 不算）
   EV_GAME_OVER  = 1 << 10,
   EV_LEVER      = 1 << 11,
   EV_STRIKE_ALERT = 1 << 12, // 收到 STRIKE 指令：蜂鳴器要響（STATE 補上的失誤數不響，避免重開機後亂響）

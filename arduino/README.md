@@ -56,9 +56,9 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 
 接了倒數模組、LCD 和失誤燈之後，照上面送完會看到：
 
-- TM1637：每 2 秒（`TM1637_REFRESH_MS`）把 4 位數照原樣重寫一次（④）：它接在電源軌上，電壓掉一下或比 Mega 晚通電就會是空的，沒變的位數（例如分鐘）會一直暗著，重寫後最多 2 秒恢復。開機顯示 `----`；收到開局前的 `STATE,300,0,0,IDLE,0,0`（樹莓派握手後每秒送）就顯示 `05:00` 但不倒數；`GAME_START,300` 後開始倒數，`STATE` 會把它校正回樹莓派的秒數；倒數一直跑到 `FINAL`，最後 10 秒每秒滴一聲。
+- TM1637：每 2 秒（`TM1637_REFRESH_MS`）把 4 位數照原樣重寫一次（④）：它接在電源軌上，電壓掉一下或比 Mega 晚通電就會是空的，沒變的位數（例如分鐘）會一直暗著，重寫後最多 2 秒恢復。開機顯示 `----`；收到開局前的 `STATE,300,0,0,IDLE,0,0`（樹莓派握手後每秒送）就顯示 `05:00` 但不倒數；`GAME_START,300` 後開始倒數，`STATE` 會把它校正回樹莓派的秒數；倒數一直跑到 `FINAL`；倒數的滴答見下面「蜂鳴器音效」。
 - 失誤燈：`STRIKE,1` 亮一顆（新亮的先快閃一下）；`GAME_OVER,LOSE,STRIKES` 時 3 顆一起閃。
-- 蜂鳴器：`STRIKE,1` 響兩聲；`STAGE,UNLOCK`、`STAGE,FINAL` 各響一聲提示；`GAME_OVER,WIN,DEFUSED` 上升音、`GAME_OVER,LOSE,TIME` 低音（輸了倒數會閃）。
+- 蜂鳴器：見下面「蜂鳴器音效」（輸了倒數會閃）。
 - LCD：第 1 行依階段顯示（`CROSS DEFUSE`、`FIND THE CLUES`、`LEVER TARGET 6`、`PULL ONE WIRE`、`LEVER UNLOCKED`、`TURN THE KEY`、`DEFUSED`／`BOOM`），第 2 行 `SERIAL 4827`（`IDLE` 時一律 `SERIAL ----`）。試 `STAGE,SYNC` 前先送 `CFG,SYNC,3,6`。
 - 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
 - 點矩陣自動恢復（④）：每 1 秒（`MATRIX_REFRESH_MS`）重送一次 MAX7219 的設定、重畫整片。電源軌比 Mega 晚通電、電源閃一下或接觸不良造成的整片全亮（卡在測試模式）、全暗，最多 1 秒自己恢復，不用重開 Mega；平常重送看不出來。線鬆了還是要插緊。
@@ -164,6 +164,31 @@ STAGE,IDLE                  → 門鎖上鎖
 - `DUMP` 多兩個欄位：`key=`（1＝ON、0＝OFF）、`keybox=`（`L` 鎖住、`U` 解鎖；後面的 `+` 表示正在送脈波，`-` 表示已經停送）。
 - **門鎖角度**：鑰匙盒還沒印，先抓鎖住 90°、解鎖 0°（`config.h` 的 `KEYBOX_LOCKED_DEG`／`KEYBOX_UNLOCKED_DEG`）。裝好後用 `STAGE,FINAL`／`STAGE,IDLE` 來回切換看門閂的位置，改這兩個數字重燒。鎖住的角度不要剛好頂到門，留一點空隙。
 
+### 蜂鳴器音效（⑧ 調整）
+
+原則：好事＝上升音、壞事＝下降或刺耳（高低交替）、中性回饋＝很短的喀。音高以蜂鳴器最響的頻率為中心：
+
+1. **先量蜂鳴器最響的頻率**：Arduino IDE 打開 `arduino/tools/buzzer_sweep` 資料夾燒進 Mega（蜂鳴器照常接 D11），Serial Monitor（115200、Newline）打 `a` 粗掃，記下最響的那一段，再打那一段（例如 `2000 3000`）細掃，最後打單一頻率加 `+`／`-` 確認。
+2. 把 `config.h` 的 `BUZZER_PEAK_HZ` 改成量到的數字（預設 2300），重燒 `bomb_firmware`，所有音效跟著移。
+
+| 什麼時候 | 音效 | 優先序 |
+|---|---|---|
+| 拆彈成功／爆炸 | 上升琶音／高音快速下滑加顫動、再低音顫動 | 6 |
+| 失誤 `STRIKE` | 低高交替（刺耳）；第 2 次起更快、更多下 | 5 |
+| 開局 `GAME_START` | 三短一長 | 4 |
+| 按鈕 Arduino 自己送 `SOLVED` | 兩音上升 | 4 |
+| 進 `SYNC` | 上升兩次（提示） | 4 |
+| 進 `DEFUSE` | 三音上升（成功）＋高音短兩下（提示去拔線） | 4 |
+| 進 `UNLOCK`、`FINAL` | 兩音上升 | 4 |
+| 倒數剩 60 秒／30 秒 | 警告兩聲／三聲 | 4 |
+| 同步鎖兩邊都在 ±0.5 格內 | 每 0.25 秒（`SYNC_ALIGN_TICK_MS`）一聲、音高漸升；離開就停（1.5 秒由樹莓派判） | 3 |
+| 平台移動（`EXPLORE` 中 `POS` 真的變了） | 啟動上滑 150 ms → 兩個相近頻率交替 700 ms → 到位喀一聲，共 `MOVE_SOUND_MS`（1000，和樹莓派的 `move_time_ms` 一致）；開局資料、HELLO 後補送的 `POS`、`STATE` 帶來的位置都不播 | 2 |
+| 倒數滴答（分段在 `config.h`） | 300–121 秒每 5 秒很輕一聲；120–61 每 2 秒；60 警告；59–31 每秒；30 警告；29–11 每秒、音高漸升；10–6 每 0.5 秒；5–1 每 0.25 秒 | 1 |
+
+- 優先序大的可以打斷小的，小的不能打斷大的（直接不播）。倒數滴答優先序最低：被打斷的那一聲跳過，下一聲照原本的節奏（以換秒的時間為準）。
+- `STATE` 把秒數往回校正 1 秒時，同一秒不重播；往回超過 1 秒當成重新對時。
+- 只用 `tone()`，不佔慢輸出的機會。音色在 `sound.cpp` 的 `soundNote()` 改。
+
 ### 點矩陣方向
 
 地圖的 `(0, 0)` 是左上角，`y` 往下。點矩陣模組裝到盒子上的方向不一定一樣，先用下面這串確認（Serial Monitor 一行一行送）：
@@ -216,7 +241,7 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、方向鈕、按鈕、同步鎖、倒數、點矩陣、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
 | `strike_leds.h/.cpp` | ② 3 顆失誤燈（`ENABLE_STRIKE_LEDS`） |
 | `countdown.h/.cpp` | ② TM1637 倒數（只寫有變的位數，一輪一位）、依事件放音效（`ENABLE_COUNTDOWN`） |
-| `sound.h/.cpp` | 無源蜂鳴器的非阻塞音效（失誤、滴答、階段提示、拆彈成功、爆炸），音高和長度在檔案開頭改 |
+| `sound.h/.cpp` | 無源蜂鳴器的非阻塞音效：每個音效由 `soundNote()` 算出第幾個音，以 `BUZZER_PEAK_HZ` 為中心；優先序見 `sound.h`（⑧ 調整，見上面「蜂鳴器音效」） |
 | `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 2 個位元組（`ENABLE_LCD`） |
 | `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
@@ -228,6 +253,7 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `matrix.h/.cpp` | ③ 點矩陣（MAX7219）：只寫有變的列，走慢的輸出；④ 每 1 秒重送設定、重畫整片（斷電後自動恢復）（`ENABLE_MATRIX`） |
 | `matrix_frame.h/.cpp` | ③ 點矩陣的畫面計算（地圖、平台、閃法、`IDLE` 不畫、方向轉換），沒有硬體，可以在電腦上測 |
 | `../tools/serial_burst.py` | 實機壓力測試（見上面「壓力測試」） |
+| `../tools/buzzer_sweep/` | 蜂鳴器掃頻的獨立小程式（找最響的頻率，填 `BUZZER_PEAK_HZ`） |
 | `../tools/boot_probe.py` | Mega 卡在開機程式的驗證實驗：一直送資料時按 RESET 會不會卡住、停送後多久恢復（`python arduino/tools/boot_probe.py COM15`；`--line HELLO --interval 2` 模擬每 2 秒送 HELLO 探測） |
 
 ### 加一個模組的方式
