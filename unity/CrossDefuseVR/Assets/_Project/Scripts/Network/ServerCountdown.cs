@@ -38,6 +38,8 @@ public sealed class ServerCountdown : MonoBehaviour
     [SerializeField] private string serverAddress = "127.0.0.1";
     // 存放場景中平台的 Transform 參考，可透過它讀取和修改平台位置。
     [SerializeField] private Transform movingPlatform;
+    // Moving Platform 上的載人元件。沒有掛載時沿用原本的桌面平台移動。
+    private PlatformRider platformRider;
     // 在 Inspector 指定 MapRoot 上的 MapGrid 元件，讓收到的地圖能交給它繪製。
     [SerializeField] private MapGrid mapGrid;
     // 存放目前物件上的 TextMeshPro 元件，用來設定畫面上的倒數文字。
@@ -113,6 +115,9 @@ public sealed class ServerCountdown : MonoBehaviour
         LeverPosition = 0;
         RoundResult = null;
         reportedSocketErrors.Clear();
+        platformRider = movingPlatform != null ? movingPlatform.GetComponent<PlatformRider>() : null;
+        if (platformRider != null)
+            platformRider.ResetRound();
 
         // TryParse 回傳是否轉換成功，out 把轉換後的 IP 存到 address。
         // 前面的 ! 反轉結果。解析失敗時，|| 會直接成立，右側就不會讀取 address.AddressFamily。
@@ -299,11 +304,10 @@ public sealed class ServerCountdown : MonoBehaviour
                 int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int y) &&
                 x >= 0 && x < 8 && y >= 0 && y < 8)
             {
-                // Unity 的地板在 X–Z 平面。X 減 3.5 讓八欄置中，Z 用 9 減列號讓最下面一列落在 Z = 2。
-                // 保留 Unity 的 Y，平台只在水平方向移動。
-                // position 存放平台移動前相對父物件的 X、Y、Z，這裡取出 Y 來保留高度。
-                Vector3 position = movingPlatform.localPosition;
-                movingPlatform.localPosition = new Vector3(x - 3.5f, position.y, 9f - y);
+                // 開局的 POS 可能比 EXPLORE 的 STATE 先到。載人版用第一個有效的遊戲 STATE 出生，
+                // 避免在這之前用到待機座標。之後 POS 可直接觸發平台移動。
+                if (platformRider == null || stage == "EXPLORE")
+                    MovePlatformTo(x, y);
             }
 
             return;
@@ -378,6 +382,13 @@ public sealed class ServerCountdown : MonoBehaviour
         lastStateAt = now;
         ApplyStage(fields[4]);
         solvedMask = mask;
+        // 遊戲中的 STATE 也帶平台座標，開局時可定位玩家，之後可補回漏掉的 POS。
+        if (platformRider != null && stage != "IDLE" && stage != "OVER" &&
+            int.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out int x) &&
+            int.TryParse(fields[6], NumberStyles.None, CultureInfo.InvariantCulture, out int y) &&
+            x >= 0 && x < MapGrid.Size && y >= 0 && y < MapGrid.Size)
+            MovePlatformTo(x, y);
+
         reportedSocketErrors.Clear();
         if (seconds == displayedSeconds)
             return;
@@ -395,7 +406,11 @@ public sealed class ServerCountdown : MonoBehaviour
 
         // 回到待機或開啟下一局後，清掉上一局的結果。
         if (nextStage == "IDLE" || (stage == "OVER" && nextStage != "OVER"))
+        {
             RoundResult = null;
+            if (platformRider != null)
+                platformRider.ResetRound();
+        }
 
         if (nextStage == "IDLE" || nextStage == "OVER")
         {
@@ -408,6 +423,16 @@ public sealed class ServerCountdown : MonoBehaviour
             nextLeverAt = float.NegativeInfinity;
 
         stage = nextStage;
+    }
+
+    private void MovePlatformTo(int x, int y)
+    {
+        // 地圖的欄、列對應 Unity 的 X、Z。Y 保留平台原本的高度。
+        var position = new Vector3(x - 3.5f, movingPlatform.localPosition.y, 9f - y);
+        if (platformRider != null)
+            platformRider.SetTarget(position);
+        else
+            movingPlatform.localPosition = position;
     }
 
     private void OnDisable()
