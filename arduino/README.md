@@ -27,7 +27,7 @@ Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所
 
 1. 用 USB 把 Arduino 接到電腦
 2. Arduino IDE 開啟 `bomb_firmware/bomb_firmware.ino`
-3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）、同步鎖（`ENABLE_SYNC`）和拔線（`ENABLE_WIRES`，只在 Mega 預設打開）；倒數、LCD、點矩陣要先裝好上表的 library（同步鎖用的 Servo 是 IDE 內建的，不用裝）。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
+3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）、同步鎖（`ENABLE_SYNC`）、拔線（`ENABLE_WIRES`，只在 Mega 預設打開）和結尾（`ENABLE_FINALE`，只在 Mega 預設打開；樹莓派 `features.finale: true` 時才會用到）；倒數、LCD、點矩陣要先裝好上表的 library（同步鎖用的 Servo 是 IDE 內建的，不用裝）。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
 4. Tools → Board 選 **Arduino Mega or Mega 2560**（Uno 階段選 Arduino Uno），Port 選對應的序列埠
 5. Upload
 6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：`python server.py --arduino COM5`）
@@ -66,6 +66,7 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 - 按鈕模組（⑤）：見下面「按鈕模組單獨測」。
 - 同步鎖（④）：見下面「同步鎖單獨測」。
 - 拔線（⑥）：見下面「拔線單獨測」。
+- 結尾（⑧）：見下面「結尾單獨測」。
 - `STAGE,IDLE`（RESET）：LCD 回到 `CROSS DEFUSE`／`SERIAL ----`、TM1637 顯示下一個 `STATE` 的秒數、失誤燈依 `STATE` 熄掉、蜂鳴器馬上停、點矩陣整片關掉、方向鈕沒反應。
 - LCD 不亮或亂碼：先轉 I2C 轉接板上的可變電阻調對比；還是不行就把 `config.h` 的 `LCD_I2C_ADDR` 從 `0x27` 改成 `0x3F`。
 - LCD 換字時會看到字一個一個出來（整行大約 0.1 秒）：這是故意的，見下面「loop() 一輪的時間」。
@@ -78,11 +79,11 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 ```
 MODULES,13                  → 啟用 BUTTON（13＝按鈕＋同步鎖＋拔線）
 CFG,SERIAL,4827
-CFG,BUTTON,TAP,B,4          → 短按題：按下燈條亮藍色，1 秒內放開 → SOLVED,<seq>,BUTTON
+CFG,BUTTON,TAP,B,4          → 短按題：按下 RGB LED 亮藍色，1 秒內放開 → SOLVED,<seq>,BUTTON
 GAME_START,300
 ```
 
-- 燈條只在按住時亮 `CFG,BUTTON` 的顏色：`R` 紅、`B` 藍、`Y` 黃（紅＋綠）、`W` 白（紅＋綠＋藍）。
+- RGB LED 只在按住時亮 `CFG,BUTTON` 的顏色：`R` 紅、`B` 藍、`Y` 黃（紅＋綠）、`W` 白（紅＋綠＋藍）。
 - `TAP`：按住不到 1 秒（`BUTTON_LONG_MS`）放開 → `SOLVED,<seq>,BUTTON`；太久才放開 → `FAIL,<seq>,BUTTON`。
 - `HOLD`：不到 1 秒就放開 → `FAIL`；按住超過 1 秒，放開那一刻 TM1637 顯示的四位數裡有答案的數字 → `SOLVED`，沒有 → `FAIL`。例如送 `CFG,BUTTON,HOLD,R,1`、`GAME_START,300` 後，再送 `STATE,252,0,0,EXPLORE,3,7` 跳到 `04:12`，長按到 `04:11` 放開就是 `SOLVED`；在 `04:59`、`04:58` 放開是 `FAIL`。
 - 解除後 Arduino 自己鎖住（再按燈不亮、不送）；下一個 `GAME_START` 才解開。Arduino 重開後看 `STATE` 的 `solved_mask`（bit 0）鎖回去，例如 `STATE,280,0,1,EXPLORE,3,7`。
@@ -144,6 +145,25 @@ STAGE,DEFUSE                → LCD 第 1 行 PULL ONE WIRE
 - `DUMP` 多一個欄位：`wires=11111`（線 1–5，1＝插著、0＝拔掉），可以拿來查哪條線接觸不良。
 - 線要插緊：`DEFUSE` 時接觸不良超過 50 ms 就會當成拔掉（拔錯就爆炸）。
 
+### 結尾單獨測（⑧）
+
+樹莓派 `features.finale: true` 時，拔對線後進 `UNLOCK`（VR 拉桿解鎖）→ VR 拉下拉桿 → `FINAL`。Arduino 這邊：
+
+- **鑰匙盒門鎖**（MG90S，D4）：平常鎖住；進 `FINAL` 時解鎖並響一聲（`UNLOCK` 時也響一聲），玩家自己掀門拿出鑰匙。回到 `IDLE`（RESET）或收到 `GAME_START` 時上鎖，**上鎖前門要先關好**（Unity 在 RESET／START 前會提示操作者把鑰匙轉回 OFF、放回鑰匙盒）。`OVER` 時保持原樣。轉到位置 0.8 秒後停送脈波（`KEYBOX_SERVO_HOLD_MS`），門沒關好時不會一直頂著。
+- **拆彈鑰匙開關**（主面板，D35，保持型）：只認 `FINAL` 中從 OFF 轉到 ON 的那一下 → `SOLVED,<seq>,FINAL`（送一次就鎖住）。進 `FINAL` 時已經在 ON 要先轉回 OFF；`FINAL` 以外轉鑰匙一律忽略。ON＝接通＝LOW，接點剛好相反時 `config.h` 的 `FINAL_KEY_INVERT` 改 1。
+
+```
+MODULES,13
+GAME_START,300              → 門鎖上鎖
+STAGE,UNLOCK                → 響一聲；LCD 第 1 行 LEVER UNLOCKED
+STAGE,FINAL                 → 門鎖解鎖、響一聲；LCD 第 1 行 TURN THE KEY
+（鑰匙 OFF → ON）           → SOLVED,<seq>,FINAL
+STAGE,IDLE                  → 門鎖上鎖
+```
+
+- `DUMP` 多兩個欄位：`key=`（1＝ON、0＝OFF）、`keybox=`（`L` 鎖住、`U` 解鎖；後面的 `+` 表示正在送脈波，`-` 表示已經停送）。
+- **門鎖角度**：鑰匙盒還沒印，先抓鎖住 90°、解鎖 0°（`config.h` 的 `KEYBOX_LOCKED_DEG`／`KEYBOX_UNLOCKED_DEG`）。裝好後用 `STAGE,FINAL`／`STAGE,IDLE` 來回切換看門閂的位置，改這兩個數字重燒。鎖住的角度不要剛好頂到門，留一點空隙。
+
 ### 點矩陣方向
 
 地圖的 `(0, 0)` 是左上角，`y` 往下。點矩陣模組裝到盒子上的方向不一定一樣，先用下面這串確認（Serial Monitor 一行一行送）：
@@ -200,7 +220,9 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 2 個位元組（`ENABLE_LCD`） |
 | `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
-| `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB 燈條：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
+| `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB LED：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
+| `finale.h/.cpp` | ⑧ 結尾：鑰匙盒門鎖（`FINAL` 解鎖、`IDLE`／`GAME_START` 上鎖）、拆彈鑰匙只認 `FINAL` 中 OFF→ON → `SOLVED,FINAL`（`ENABLE_FINALE`） |
+| `quiet_servo.h/.cpp` | 伺服馬達共用：先寫位置再 attach、轉到位置後停送脈波（同步鎖 SG90、鑰匙盒門鎖 MG90S） |
 | `wires.h/.cpp` | ⑥ 拔線：`DEFUSE` 時第一條被拔掉的線判 `SOLVED`／`FAIL,WIRES`，之後鎖住；`EXPLORE` 時沒插好的線給 LCD 提示（`ENABLE_WIRES`） |
 | `sync_lock.h/.cpp` | ④ 同步鎖：旋鈕 → `POT`（只在 `SYNC`、變化超過 2 才送）、`LEVER` → SG90 指針（`ENABLE_SYNC`） |
 | `matrix.h/.cpp` | ③ 點矩陣（MAX7219）：只寫有變的列，走慢的輸出；④ 每 1 秒重送設定、重畫整片（斷電後自動恢復）（`ENABLE_MATRIX`） |
@@ -223,7 +245,7 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | 功能 | Mega | Mega 上的位置 | Uno（測試用） |
 |---|---|---|---|
 | TM1637 CLK／DIO | D2／D3 | 上方 D0–D7 | D2／D3 |
-| 開蓋伺服馬達（結尾） | D4 | 上方 D0–D7 | 不支援 |
+| 鑰匙盒門鎖伺服馬達（結尾，MG90S） | D4 | 上方 D0–D7 | 不支援 |
 | SG90 訊號（同步鎖） | D5 | 上方 D0–D7 | D9 |
 | RGB 紅／綠／藍 | D8／D9／D10 | 上方 D8–D13 | D5／D6／D7（和方向鈕共用） |
 | 蜂鳴器（無源） | D11 | 上方 D8–D13 | D4 |
@@ -242,7 +264,7 @@ Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」�
 
 - 按鈕（含鑰匙開關）、拔線都用 `INPUT_PULLUP`：按鈕另一腳接 GND，按下＝LOW；拔線一端接腳位、一端接 GND，插著＝LOW、拔掉＝HIGH。大按鈕是常閉接點，放著＝LOW、按下＝HIGH，韌體用 `BIG_BUTTON_NC 1` 反過來。
 - RGB 只用開／關：紅、藍、黃（紅＋綠）、白（紅＋綠＋藍），不需要 PWM 腳。RGB 是共陽：長腳接 5V，三色各串 220 Ω 接 D8–10，腳位 LOW 才亮（`RGB_COMMON_ANODE 1`）。
-- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（開蓋＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON`、`ENABLE_WIRES` 在 Uno 上預設是 0；要在 Uno 上測按鈕或拔線（一次一個），改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
+- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（鑰匙盒門鎖＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON`、`ENABLE_WIRES` 在 Uno 上預設是 0；要在 Uno 上測按鈕或拔線（一次一個），改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
 
 ## 用 Wokwi 模擬（零件到手前）
 
@@ -262,6 +284,6 @@ bash arduino/tests/run.sh      # 在 repo 根目錄執行
 
 - `loop()` 裡不要用 `delay()`，否則會漏收指令、按鈕判斷會卡住；計時用 `millis()`。
 - 不要用 `String`（Uno 只有 2 KB RAM，會碎片化）；固定字串用 `F("...")`、比對用 `PSTR("...")`。
-- 兩顆伺服馬達（同步鎖、開蓋）、點矩陣和 TM1637 從行動電源的 5V（電源軌）供電，不要接 Arduino 的 5V；電源軌 GND 只用一條線接 Mega。開機時先把線接好再開行動電源。
-- 沒開的模組的伺服馬達訊號線，韌體開機時會拉 LOW（開蓋的 D4 到 ⑧ 才用；`ENABLE_SYNC 0` 時的 D5）：浮空的話伺服馬達會收到雜訊亂轉。④ 之前的韌體沒有這一步，燒舊版時先拔掉伺服馬達的訊號線。
+- 兩顆伺服馬達（同步鎖、鑰匙盒門鎖）、點矩陣和 TM1637 從行動電源的 5V（電源軌）供電，不要接 Arduino 的 5V；電源軌 GND 只用一條線接 Mega。開機時先把線接好再開行動電源。
+- 沒開的模組的伺服馬達訊號線，韌體開機時會拉 LOW（`ENABLE_FINALE 0` 時的 D4、`ENABLE_SYNC 0` 時的 D5）：浮空的話伺服馬達會收到雜訊亂轉。④ 之前的韌體沒有這一步，燒舊版時先拔掉伺服馬達的訊號線。
 - Mega 的 LCD I2C 線是 D20（SDA）／D21（SCL）；Uno 是 A4／A5。

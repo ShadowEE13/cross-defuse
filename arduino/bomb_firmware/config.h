@@ -44,7 +44,11 @@
 #endif
 #endif
 #ifndef ENABLE_FINALE
-#define ENABLE_FINALE 0   // ⑧ 結尾：開蓋伺服馬達（MG90S）＋面板上的拆彈鑰匙開關（只認 FINAL 中 OFF→ON；只支援 Mega）
+#if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
+#define ENABLE_FINALE 1   // ⑧ 結尾：鑰匙盒門鎖（MG90S）＋主面板的拆彈鑰匙開關（只認 FINAL 中 OFF→ON）
+#else
+#define ENABLE_FINALE 0   // Uno 腳位不夠，結尾只支援 Mega
+#endif
 #endif
 #ifndef ENABLE_MORSE
 #define ENABLE_MORSE 0   // ⑨ 摩斯 LED＋旋鈕＋送出鈕
@@ -74,9 +78,19 @@
 #define BIG_BUTTON_NC      1    // 大按鈕是常閉接點（TEND T2BMRR-2B）：放著＝LOW、按下＝HIGH，讀值反過來。換常開按鈕或 Wokwi 時改 0
 #endif
 #define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
-#define LID_CLOSED_DEG     0    // 結尾：蓋子關著時開蓋伺服馬達的角度
-#define LID_OPEN_DEG       100  // 結尾：蓋子打開的角度（裝好後實測調整）
-#define FINAL_ARM_MS       800  // 結尾：開始開蓋後多久鑰匙開關才生效（等小門打開、拿出鑰匙）
+// ⑧ 鑰匙盒門鎖（MG90S）：鎖住／解鎖的角度。鑰匙盒還沒印，先抓相差約 90°，裝好後實測調整（arduino/README「結尾單獨測」）
+#ifndef KEYBOX_LOCKED_DEG
+#define KEYBOX_LOCKED_DEG   90
+#endif
+#ifndef KEYBOX_UNLOCKED_DEG
+#define KEYBOX_UNLOCKED_DEG 0
+#endif
+#ifndef KEYBOX_SERVO_HOLD_MS
+#define KEYBOX_SERVO_HOLD_MS 800  // 轉到位置後再送多久的脈波就停：門沒關好時不會一直頂著、不嗡嗡叫；0＝一直送
+#endif
+#ifndef FINAL_KEY_INVERT
+#define FINAL_KEY_INVERT   0    // 鑰匙開關 ON＝接通＝LOW；接點剛好相反（OFF 才接通）時改 1
+#endif
 
 // ---------- 零件 ----------
 #ifndef RGB_COMMON_ANODE

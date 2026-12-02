@@ -213,21 +213,17 @@
     },
     {
       "type": "wokwi-servo",
-      "id": "servo_lid",
+      "id": "servo_keybox",
       "top": 230,
       "left": 760,
       "attrs": {}
     },
     {
-      "type": "wokwi-pushbutton",
-      "id": "btn_final",
+      "type": "wokwi-slide-switch",
+      "id": "key_final",
       "top": 120,
       "left": 760,
-      "attrs": {
-        "color": "red",
-        "key": "f",
-        "label": "DEFUSE"
-      }
+      "attrs": {}
     }
   ],
   "connections": [
@@ -580,31 +576,31 @@
       []
     ],
     [
-      "servo_lid:PWM",
+      "servo_keybox:PWM",
       "mega:4",
       "orange",
       []
     ],
     [
-      "servo_lid:V+",
+      "servo_keybox:V+",
       "mega:5V",
       "red",
       []
     ],
     [
-      "servo_lid:GND",
+      "servo_keybox:GND",
       "mega:GND.3",
       "black",
       []
     ],
     [
-      "btn_final:1.l",
+      "key_final:2",
       "mega:35",
       "red",
       []
     ],
     [
-      "btn_final:2.l",
+      "key_final:1",
       "mega:GND.4",
       "black",
       []

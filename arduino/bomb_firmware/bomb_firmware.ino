@@ -20,6 +20,7 @@
 #include "button.h"
 #include "sync_lock.h"
 #include "wires.h"
+#include "finale.h"
 
 static proto::LineReader reader;
 
@@ -75,6 +76,13 @@ static void dumpState(uint32_t now) {
 #if ENABLE_WIRES
   Serial.print(F(",wires="));
   for (uint8_t i = 0; i < 5; ++i) Serial.print((wiresMissingMask() & (1 << i)) ? '0' : '1');   // 線 1–5：1＝插著、0＝拔掉
+#endif
+#if ENABLE_FINALE
+  Serial.print(F(",key="));
+  Serial.print(finaleKeyOn() ? 1 : 0);          // 拆彈鑰匙：1＝ON、0＝OFF
+  Serial.print(F(",keybox="));
+  Serial.print(finaleUnlocked() ? 'U' : 'L');   // 鑰匙盒門鎖：U＝解鎖、L＝鎖住
+  Serial.print(finaleLockActive() ? '+' : '-'); // +＝正在送脈波
 #endif
   Serial.print(F(",dropped="));
   Serial.print(reader.dropped());

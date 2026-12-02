@@ -15,6 +15,7 @@
 #include "matrix_frame.h"
 #include "sync_lock.h"
 #include "wires.h"
+#include "finale.h"
 
 MockSerial Serial;
 namespace mock {
@@ -94,7 +95,15 @@ static const uint8_t WIRE_PIN[5] = {PIN_WIRE_1, PIN_WIRE_2, PIN_WIRE_3, PIN_WIRE
 static void plugWire(uint8_t n, bool in) { mock::pin_ext[WIRE_PIN[n - 1]] = in ? LOW : HIGH; }
 #endif
 
+#if ENABLE_FINALE
+// 拆彈鑰匙轉到 ON／OFF：ON＝接通＝LOW（FINAL_KEY_INVERT 1 時反過來）
+static void keySet(bool on) { mock::pin_ext[PIN_FINAL_KEY] = (on != (FINAL_KEY_INVERT != 0)) ? LOW : HIGH; }
+#endif
+
 static void boot() {
+#if ENABLE_FINALE
+  keySet(false);   // 平常鑰匙在 OFF
+#endif
 #if ENABLE_WIRES
   for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);   // 平常 5 條都插著
 #endif
@@ -112,8 +121,8 @@ static void test_boot_and_hello() {
   boot();
   CHECK(Serial.out == "HELLO\r\n");                 // 開機主動送 HELLO
   // 沒開的模組的伺服馬達訊號線固定 LOW（浮空的話 SG90／MG90S 會亂轉）
-#if !ENABLE_FINALE && defined(PIN_LID_SERVO)
-  CHECK(mock::pin_mode[PIN_LID_SERVO] == OUTPUT && mock::pin_value[PIN_LID_SERVO] == LOW);
+#if !ENABLE_FINALE && defined(PIN_KEYBOX_SERVO)
+  CHECK(mock::pin_mode[PIN_KEYBOX_SERVO] == OUTPUT && mock::pin_value[PIN_KEYBOX_SERVO] == LOW);
 #endif
 #if !ENABLE_SYNC
   CHECK(mock::pin_mode[PIN_SERVO] == OUTPUT && mock::pin_value[PIN_SERVO] == LOW);
@@ -1544,6 +1553,109 @@ static void test_wires() {
 }
 #endif
 
+#if ENABLE_FINALE
+// ================= ⑧ 結尾：鑰匙盒門鎖＋拆彈鑰匙 =================
+static uint16_t lockUs() { return mock::servo_us[PIN_KEYBOX_SERVO]; }
+static uint16_t lockCmd() { return mock::servo_cmd_us[PIN_KEYBOX_SERVO]; }
+static uint16_t degUs(uint8_t deg) { return (uint16_t)(544 + ((uint32_t)deg * (2400 - 544) + 90) / 180); }
+static std::string turnKey(bool on, uint32_t ms = 100) {
+  Serial.out.clear();
+  keySet(on);
+  runUntil(millis() + ms);
+  return withoutPot(Serial.out);
+}
+static void finaleRound() {
+  send("MODULES,13");
+  send("CFG,SERIAL,4827");
+  sendAt(millis() + 5, "GAME_START,300");
+  send("STAGE,DEFUSE");
+  runUntil(millis() + 50);
+}
+
+static void test_finale() {
+  CHECK(degUs(0) == 544 && degUs(180) == 2400 && degUs(90) == 1472);
+  boot();
+  // 開機：上鎖（attach 時第一個脈波就是鎖住的位置），停下來後停送脈波
+  CHECK(mock::servo_attach_us[PIN_KEYBOX_SERVO] == degUs(KEYBOX_LOCKED_DEG) && lockUs() == degUs(KEYBOX_LOCKED_DEG));
+  CHECK(!finaleUnlocked() && finaleLockActive());
+#if KEYBOX_SERVO_HOLD_MS > 0
+  runUntil(KEYBOX_SERVO_HOLD_MS + 50);
+  CHECK(!finaleLockActive() && lockUs() == 0 && lockCmd() == degUs(KEYBOX_LOCKED_DEG));
+  CHECK(mock::pin_value[PIN_KEYBOX_SERVO] == LOW);
+#endif
+  CHECK(send("DUMP").find(",key=0,keybox=L") != std::string::npos);
+  // IDLE、DEFUSE、UNLOCK 轉鑰匙：不送
+  CHECK(turnKey(true) == "" && finaleKeyOn());
+  CHECK(send("DUMP").find(",key=1,") != std::string::npos);
+  CHECK(turnKey(false) == "");
+  finaleRound();
+  CHECK(turnKey(true) == "" && turnKey(false) == "");
+  uint32_t calls = mock::tone_calls;
+  send("STAGE,UNLOCK");
+  CHECK(mock::tone_calls > calls);                 // 拉桿解鎖：提示音
+  CHECK(!finaleUnlocked() && turnKey(true) == "" && turnKey(false) == "");
+  runUntil(millis() + 300);
+  CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
+  // FINAL：解鎖＋提示音、LCD TURN THE KEY；OFF → ON → SOLVED,<seq>,FINAL（只送一次）
+  calls = mock::tone_calls;
+  send("STAGE,FINAL");
+  CHECK(finaleUnlocked() && lockCmd() == degUs(KEYBOX_UNLOCKED_DEG) && finaleLockActive());
+  CHECK(mock::servo_attach_us[PIN_KEYBOX_SERVO] == degUs(KEYBOX_UNLOCKED_DEG) || lockUs() == degUs(KEYBOX_UNLOCKED_DEG));
+  CHECK(mock::tone_calls > calls);
+  runUntil(millis() + 300);
+  CHECK(mock::lcd_rows[0] == "TURN THE KEY    ");
+  // 轉一下就彈回（比防彈跳短）：不算
+  keySet(true);
+  runUntil(millis() + DEBOUNCE_MS - 10);
+  keySet(false);
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out).find("FINAL") == std::string::npos);
+  std::string o = turnKey(true);
+  CHECK(o.rfind("SOLVED,", 0) == 0 && o.find(",FINAL\r\n") != std::string::npos && count(o, "\n") == 1);
+  CHECK(turnKey(false) == "" && turnKey(true) == "");   // 已經送過：鎖住
+  // GAME_OVER,WIN：門保持解鎖；RESET（STAGE,IDLE）才上鎖
+  send("GAME_OVER,WIN,DEFUSED");
+  runUntil(millis() + 2000);
+  CHECK(finaleUnlocked() && lockCmd() == degUs(KEYBOX_UNLOCKED_DEG));
+  send("STAGE,IDLE");
+  CHECK(!finaleUnlocked() && lockCmd() == degUs(KEYBOX_LOCKED_DEG) && lockUs() == degUs(KEYBOX_LOCKED_DEG));
+  runUntil(millis() + 2000);
+#if KEYBOX_SERVO_HOLD_MS > 0
+  CHECK(!finaleLockActive());                      // IDLE 一直待著：停送脈波，不會每輪重新送
+#endif
+  uint32_t att = mock::servo_attaches;
+  runUntil(millis() + 2000);
+  CHECK(mock::servo_attaches == att);
+  turnKey(false);
+
+  // 進 FINAL 時鑰匙已經在 ON（上一局沒轉回去）：要先轉回 OFF 再轉 ON
+  finaleRound();
+  turnKey(true);
+  send("STAGE,UNLOCK");
+  send("STAGE,FINAL");
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out).find("FINAL") == std::string::npos);
+  CHECK(turnKey(false) == "");
+  CHECK(turnKey(true).rfind("SOLVED,", 0) == 0);
+  // 從 OVER 直接 START：GAME_START 上鎖
+  send("GAME_OVER,WIN,DEFUSED");
+  turnKey(false);
+  sendAt(millis() + 5, "GAME_START,300");
+  CHECK(!finaleUnlocked() && lockCmd() == degUs(KEYBOX_LOCKED_DEG));
+
+  // FINAL 中 Arduino 重開：開機上鎖，樹莓派補送 STATE 帶回 FINAL → 再解鎖，鑰匙照樣算
+  boot();
+  CHECK(!finaleUnlocked());
+  send("MODULES,13");
+  send("STATE,40,0,13,FINAL,1,0");
+  CHECK(finaleUnlocked());
+  CHECK(turnKey(true).rfind("SOLVED,", 0) == 0);
+  turnKey(false);
+  send("STAGE,IDLE");
+  runUntil(millis() + 100);
+}
+#endif
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -1574,6 +1686,9 @@ int main() {
 #endif
 #if ENABLE_WIRES
   test_wires();
+#endif
+#if ENABLE_FINALE
+  test_finale();
 #endif
 #if ENABLE_SYNC
   test_sync();

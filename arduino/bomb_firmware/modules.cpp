@@ -27,6 +27,9 @@
 #if ENABLE_WIRES
 #include "wires.h"
 #endif
+#if ENABLE_FINALE
+#include "finale.h"
+#endif
 // 之後的模組照同樣方式在這裡 include
 
 // ---------------- 慢的輸出：一輪 loop 一次（見 modules.h）----------------
@@ -61,9 +64,9 @@ void modulesBegin() {
   pinMode(PIN_SERVO, OUTPUT);
   digitalWrite(PIN_SERVO, LOW);
 #endif
-#if !ENABLE_FINALE && defined(PIN_LID_SERVO)
-  pinMode(PIN_LID_SERVO, OUTPUT);
-  digitalWrite(PIN_LID_SERVO, LOW);
+#if !ENABLE_FINALE && defined(PIN_KEYBOX_SERVO)
+  pinMode(PIN_KEYBOX_SERVO, OUTPUT);
+  digitalWrite(PIN_KEYBOX_SERVO, LOW);
 #endif
 #if ENABLE_HEARTBEAT
   heartbeatBegin();
@@ -92,6 +95,9 @@ void modulesBegin() {
 #if ENABLE_WIRES
   wiresBegin();
 #endif
+#if ENABLE_FINALE
+  finaleBegin();
+#endif
 }
 
 void modulesUpdate(uint32_t now, bool rxBusy) {
@@ -108,6 +114,9 @@ void modulesUpdate(uint32_t now, bool rxBusy) {
 #endif
 #if ENABLE_WIRES
   wiresUpdate(now);    // 拔線：5 次 digitalRead，不佔慢輸出的機會
+#endif
+#if ENABLE_FINALE
+  finaleUpdate(now);   // 鑰匙開關＋鑰匙盒門鎖：digitalRead、改伺服馬達設定值，不佔慢輸出的機會
 #endif
 #if ENABLE_HEARTBEAT
   heartbeatUpdate(now);
