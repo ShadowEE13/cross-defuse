@@ -39,8 +39,16 @@ public sealed class TrapField : MonoBehaviour
     // 使用 XR Origin 上既有的膠囊範圍代表玩家，由伺服器統一計算失誤次數。
     [SerializeField] private CharacterController playerBody;
     [SerializeField] private ServerCountdown server;
-    [SerializeField, Min(0f), Tooltip("撞到之後暫時不會再扣失誤的秒數。")]
+    [SerializeField, Min(0f), Tooltip("受到陷阱或墜落傷害後，暫時不會再扣失誤的秒數。")]
     private float invulnerabilitySeconds = 2f;
+
+    [Header("Fall Recovery")]
+    // Moving Platform 上的載人元件，負責把掉下去的玩家放回平台中央。
+    [SerializeField] private PlatformRider platformRider;
+    // 待機用的 Plane。開局後隱藏，結束時恢復原本的啟用狀態。
+    [SerializeField] private GameObject testFloor;
+    [SerializeField, Min(0.1f), Tooltip("玩家腳下低於平台頂面多少公尺時，視為墜落。")]
+    private float fallDistance = 0.75f;
 
     private static readonly Vector3 DiagonalDirection = new Vector3(1f, 0f, 1f).normalized;
     private static readonly Vector3[] SpikeDirections =
@@ -55,6 +63,7 @@ public sealed class TrapField : MonoBehaviour
     private float motionPhase;
     private float spinAngle;
     private float nextHitAt;
+    private bool restoreTestFloor;
 
     public void ShowMap(string cells)
     {
@@ -190,9 +199,22 @@ public sealed class TrapField : MonoBehaviour
 
     private void LateUpdate()
     {
-        // 等平台、玩家和尖刺球都完成這一幀的移動，再看有沒有重疊。
+        // 等平台、玩家和尖刺球都完成這一幀的移動，再檢查墜落和重疊。
+        string stage = server != null ? server.Stage : null;
+        bool roundActive = stage != null && stage != "IDLE" && stage != "OVER";
+        UpdateTestFloor(roundActive && platformRider != null);
+        if (!roundActive)
+            return;
+
         float now = Time.unscaledTime;
-        if (traps.Count == 0 || server == null || server.Stage != "EXPLORE" ||
+        if (platformRider != null && platformRider.TryRespawnAfterFall(fallDistance))
+        {
+            // 先把玩家送回平台。探索階段才會扣失誤，墜落和尖刺球共用無敵時間。
+            TryApplyHit(now);
+            return;
+        }
+
+        if (traps.Count == 0 || stage != "EXPLORE" ||
             playerBody == null || !playerBody.enabled || now < nextHitAt)
             return;
 
@@ -210,13 +232,40 @@ public sealed class TrapField : MonoBehaviour
             // 如果最近兩點的距離小於兩個半徑之和，尖刺球就碰到了玩家。
             Vector3 toTrap = trap.visual.position - capsuleCenter;
             float projection = Mathf.Clamp(Vector3.Dot(toTrap, up), -halfSegment, halfSegment);
-            if ((toTrap - up * projection).sqrMagnitude <= contactRadius * contactRadius &&
-                server.TryReportTrapHit())
-            {
-                nextHitAt = now + invulnerabilitySeconds;
+            if ((toTrap - up * projection).sqrMagnitude <= contactRadius * contactRadius && TryApplyHit(now))
                 return;
-            }
         }
+    }
+
+    private bool TryApplyHit(float now)
+    {
+        if (now < nextHitAt || !server.TryReportTrapHit())
+            return false;
+
+        nextHitAt = now + invulnerabilitySeconds;
+        return true;
+    }
+
+    private void UpdateTestFloor(bool hide)
+    {
+        if (testFloor == null)
+            return;
+
+        if (hide && !restoreTestFloor && testFloor.activeSelf)
+        {
+            restoreTestFloor = true;
+            testFloor.SetActive(false);
+        }
+        else if (!hide && restoreTestFloor)
+        {
+            restoreTestFloor = false;
+            testFloor.SetActive(true);
+        }
+    }
+
+    private void OnDisable()
+    {
+        UpdateTestFloor(false);
     }
 
     private void OnDestroy()

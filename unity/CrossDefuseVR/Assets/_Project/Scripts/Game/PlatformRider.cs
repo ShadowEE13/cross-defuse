@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit.Locomotion.Gravity;
 
 // 掛在 Moving Platform 上。開局時把玩家放到平台中央，之後平滑移動平台並帶著玩家。
 public sealed class PlatformRider : MonoBehaviour
@@ -12,6 +13,7 @@ public sealed class PlatformRider : MonoBehaviour
 
     // 頭盔相機用來對準玩家的水平位置。沒有相機時用 XR Origin 的水平位置。
     private Camera riderCamera;
+    private GravityProvider gravityProvider;
     private bool hasRoundPosition;
     private bool moving;
     private Vector3 startPosition;
@@ -21,7 +23,10 @@ public sealed class PlatformRider : MonoBehaviour
     private void Awake()
     {
         if (xrOrigin != null)
+        {
             riderCamera = xrOrigin.GetComponentInChildren<Camera>(true);
+            gravityProvider = xrOrigin.GetComponentInChildren<GravityProvider>(true);
+        }
     }
 
     public void ResetRound()
@@ -52,6 +57,17 @@ public sealed class PlatformRider : MonoBehaviour
         moving = true;
     }
 
+    public bool TryRespawnAfterFall(float fallDistance)
+    {
+        // 用玩家腳下的 XR Origin 判斷是否真的掉到平台下方，蹲低或探頭不會觸發。
+        if (!hasRoundPosition || xrOrigin == null || riderSpawn == null ||
+            xrOrigin.position.y > riderSpawn.position.y - fallDistance)
+            return false;
+
+        SpawnRider();
+        return true;
+    }
+
     private void SpawnRider()
     {
         if (xrOrigin == null || riderSpawn == null)
@@ -61,6 +77,8 @@ public sealed class PlatformRider : MonoBehaviour
         Vector3 head = riderCamera != null ? riderCamera.transform.position : xrOrigin.position;
         var feet = new Vector3(head.x, xrOrigin.position.y, head.z);
         xrOrigin.position += riderSpawn.position - feet;
+        if (gravityProvider != null)
+            gravityProvider.ResetFallForce();
     }
 
     private void Update()

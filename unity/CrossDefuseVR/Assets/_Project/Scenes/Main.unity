@@ -393,6 +393,9 @@ MonoBehaviour:
   playerBody: {fileID: 2113224725}
   server: {fileID: 1109628362}
   invulnerabilitySeconds: 2
+  platformRider: {fileID: 1294801910}
+  testFloor: {fileID: 1249617917}
+  fallDistance: 0.75
 --- !u!1 &299639867
 GameObject:
   m_ObjectHideFlags: 0
