@@ -60,6 +60,11 @@ public sealed class ServerCountdown : MonoBehaviour
     private string stage;
     // 上一則有效 STATE 傳來的完整已解模組整數，例如 5 代表 BUTTON 和 SYNC 已解開。
     private int solvedMask;
+    // 記住本局實際收到的開局封包。STATE 能補座標，POS 本身遺失時仍會請伺服器補送。
+    private bool hasModules;
+    private bool hasMapPacket;
+    private bool hasPositionPacket;
+    private bool hasActiveRound => stage != null && stage != "IDLE" && stage != "OVER";
     // 等待確認的完整 UDP 封包，例如 START,123 加換行。沒有待確認指令時是 null。
     private byte[] pendingCommand;
     // 這筆待確認指令的序號，用來比對收到的 ACK。
@@ -126,8 +131,7 @@ public sealed class ServerCountdown : MonoBehaviour
         platformRider = movingPlatform != null ? movingPlatform.GetComponent<PlatformRider>() : null;
         if (platformRider != null)
             platformRider.ResetRound();
-        if (mapGrid != null)
-            mapGrid.ForgetMap();
+        ClearRoundSetup();
 
         // TryParse 回傳是否轉換成功，out 把轉換後的 IP 存到 address。
         // 前面的 ! 反轉結果。解析失敗時，|| 會直接成立，右側就不會讀取 address.AddressFamily。
@@ -167,11 +171,7 @@ public sealed class ServerCountdown : MonoBehaviour
             ReportSocketError(exception);
         }
 
-        // HELLO 也會請伺服器補送遺失的地圖、同步鎖目標或本局結果，共用每秒一次的間隔。
-        bool needsRoundData = (stage == "EXPLORE" && mapGrid != null && !mapGrid.HasMap) ||
-                              (stage == "SYNC" && !PotTarget.HasValue) ||
-                              (stage == "OVER" && RoundEndReason == null);
-        if ((now - lastStateAt >= HelloInterval || needsRoundData) && now >= nextHelloAt)
+        if (ShouldSendHello(now))
         {
             nextHelloAt = now + HelloInterval;
             Send(Hello);
@@ -179,6 +179,15 @@ public sealed class ServerCountdown : MonoBehaviour
 
         UpdatePendingCommand(now);
         UpdateLever(now);
+    }
+
+    private bool ShouldSendHello(float now)
+    {
+        // STATE 進入遊戲後就開始檢查四包，不依賴可能遺失的 GAME_START。
+        bool missingSetup = hasActiveRound &&
+                            (!hasModules || !PotTarget.HasValue || !hasMapPacket || !hasPositionPacket);
+        bool missingResult = stage == "OVER" && RoundEndReason == null;
+        return now >= nextHelloAt && (now - lastStateAt >= HelloInterval || missingSetup || missingResult);
     }
 
     public void SetLeverPosition(int position)
@@ -227,6 +236,10 @@ public sealed class ServerCountdown : MonoBehaviour
     {
         if (RequiresPhysicalResetConfirmation && !physicalResetConfirmed)
             return false;
+
+        // OVER 補回結果時也會收到上一局地圖。送出新一局的 START 前先清掉這批資料。
+        if (command == "START")
+            ClearRoundSetup();
 
         QueueReliableCommand(command);
         return true;
@@ -325,15 +338,12 @@ public sealed class ServerCountdown : MonoBehaviour
             string[] fields = line.Split(',');
             // && 會先確定有三段，才存取 fields[1] 和 fields[2]，避免陣列越界。
             // TryParse 成功後，x 存地圖欄號，y 存地圖列號，接著才檢查範圍。
-            if (movingPlatform != null &&
-                fields.Length == 3 &&
-                int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int x) &&
-                int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int y) &&
-                x >= 0 && x < 8 && y >= 0 && y < 8)
+            if (fields.Length == 3 && TryParseCell(fields[1], fields[2], out int x, out int y))
             {
+                hasPositionPacket = true;
                 // 開局的 POS 可能比 EXPLORE 的 STATE 先到。載人版用第一個有效的遊戲 STATE 出生，
                 // 避免在這之前用到待機座標。之後 POS 可直接觸發平台移動。
-                if (platformRider == null || stage == "EXPLORE")
+                if (hasActiveRound)
                     MovePlatformTo(x, y);
             }
 
@@ -343,15 +353,25 @@ public sealed class ServerCountdown : MonoBehaviour
         {
             // MAP,8,8,<格子字串> 共四段。width 和 height 存伺服器傳來的欄數和列數。
             string[] fields = line.Split(',');
-            if (mapGrid != null && fields.Length == 4 &&
+            if (fields.Length == 4 &&
                 int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int width) &&
                 int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int height) &&
-                width == MapGrid.Size && height == MapGrid.Size)
+                width == MapGrid.Size && height == MapGrid.Size && fields[3].Length == width * height)
             {
-                // fields[3] 是格子字串，ShowMap 會再確認它是否剛好有 64 個字元。
-                mapGrid.ShowMap(fields[3]);
+                hasMapPacket = true;
+                if (mapGrid != null)
+                    mapGrid.ShowMap(fields[3], hasActiveRound);
             }
 
+            return;
+        }
+
+        if (line.StartsWith("MODULES,", StringComparison.Ordinal))
+        {
+            // 低四個位元代表協定定義的四個模組。
+            if (int.TryParse(line.Substring(8), NumberStyles.None, CultureInfo.InvariantCulture, out int mask) &&
+                mask <= 15)
+                hasModules = true;
             return;
         }
 
@@ -361,7 +381,8 @@ public sealed class ServerCountdown : MonoBehaviour
             string[] fields = line.Split(',');
             if (fields.Length == 4 &&
                 int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out int target) &&
-                target >= 1 && target <= 8)
+                int.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out int leverTarget) &&
+                target >= 1 && target <= 8 && leverTarget >= 1 && leverTarget <= 8 && target != leverTarget)
                 PotTarget = target;
             return;
         }
@@ -409,10 +430,7 @@ public sealed class ServerCountdown : MonoBehaviour
         solvedMask = mask;
         StrikeCount = strikes;
         // 遊戲中的 STATE 也帶平台座標，開局時可定位玩家，之後可補回漏掉的 POS。
-        if (platformRider != null && stage != "IDLE" && stage != "OVER" &&
-            int.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out int x) &&
-            int.TryParse(fields[6], NumberStyles.None, CultureInfo.InvariantCulture, out int y) &&
-            x >= 0 && x < MapGrid.Size && y >= 0 && y < MapGrid.Size)
+        if (hasActiveRound && TryParseCell(fields[5], fields[6], out int x, out int y))
             MovePlatformTo(x, y);
 
         reportedSocketErrors.Clear();
@@ -441,10 +459,7 @@ public sealed class ServerCountdown : MonoBehaviour
 
         if (nextStage == "IDLE" || nextStage == "OVER")
         {
-            if (mapGrid != null)
-                mapGrid.ForgetMap();
-
-            PotTarget = null;
+            ClearRoundSetup();
             PotPosition = null;
             LeverPosition = 0;
         }
@@ -453,10 +468,33 @@ public sealed class ServerCountdown : MonoBehaviour
             nextLeverAt = float.NegativeInfinity;
 
         stage = nextStage;
+        if (hasActiveRound && mapGrid != null)
+            mapGrid.ShowCurrentMap();
+    }
+
+    private void ClearRoundSetup()
+    {
+        hasModules = false;
+        hasMapPacket = false;
+        hasPositionPacket = false;
+        PotTarget = null;
+        if (mapGrid != null)
+            mapGrid.ForgetMap();
+    }
+
+    private static bool TryParseCell(string column, string row, out int x, out int y)
+    {
+        y = 0;
+        return int.TryParse(column, NumberStyles.None, CultureInfo.InvariantCulture, out x) &&
+               int.TryParse(row, NumberStyles.None, CultureInfo.InvariantCulture, out y) &&
+               x < MapGrid.Size && y < MapGrid.Size;
     }
 
     private void MovePlatformTo(int x, int y)
     {
+        if (movingPlatform == null)
+            return;
+
         // 地圖的欄、列對應 Unity 的 X、Z。Y 保留平台原本的高度。
         Vector3 position = MapGrid.CellLocalPosition(x, y, movingPlatform.localPosition.y);
         if (platformRider != null)

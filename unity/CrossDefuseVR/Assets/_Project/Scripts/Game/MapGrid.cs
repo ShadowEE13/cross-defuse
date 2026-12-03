@@ -14,7 +14,7 @@ public sealed class MapGrid : MonoBehaviour
     private Renderer[] tiles;
     // 這局的 64 個格子字元，讓線索能查到自己的位置。
     private string currentCells;
-    public bool HasMap => currentCells != null;
+    private bool mapVisible;
     private TrapField trapField;
 
     private void Awake()
@@ -22,7 +22,7 @@ public sealed class MapGrid : MonoBehaviour
         trapField = GetComponent<TrapField>();
     }
 
-    public void ShowMap(string cells)
+    public void ShowMap(string cells, bool showImmediately)
     {
         // cells 只存 MAP 最後一段的格子字串，不包含 MAP、寬度或高度。
         // 每個字元代表一格，例如 '.' 是普通格，'E' 是出口。
@@ -30,6 +30,17 @@ public sealed class MapGrid : MonoBehaviour
             return;
 
         currentCells = cells;
+        mapVisible = false;
+        if (showImmediately)
+            ShowCurrentMap();
+    }
+
+    public void ShowCurrentMap()
+    {
+        // MAP 可能先於開局的 STATE 到達。遊戲開始後才把暫存的格子畫出來。
+        if (currentCells == null || mapVisible)
+            return;
+
         // 第一次才建立方塊。之後收到新一局的 MAP，沿用這 64 個方塊。
         if (tiles == null)
             CreateTiles();
@@ -37,22 +48,31 @@ public sealed class MapGrid : MonoBehaviour
         // colors 存要套用到單一 Renderer 的材質屬性。每次只改它的底色，
         // 再用 SetPropertyBlock 套到該格，讓所有格子可以共用同一份材質。
         var colors = new MaterialPropertyBlock();
-        for (int index = 0; index < cells.Length; index++)
+        for (int index = 0; index < currentCells.Length; index++)
         {
             // index 同時用來讀 MAP 字元和找對應的 Renderer。
             // 條件 ? A : B 在條件成立時選 A，否則選 B。目前只有出口用綠色。
-            Color color = cells[index] == 'E' ? Color.green : Color.gray;
+            Color color = currentCells[index] == 'E' ? Color.green : Color.gray;
             colors.SetColor("_BaseColor", color);
             tiles[index].SetPropertyBlock(colors);
+            tiles[index].enabled = true;
         }
 
         if (trapField != null)
-            trapField.ShowMap(cells);
+            trapField.ShowMap(currentCells);
+        mapVisible = true;
     }
 
     public void ForgetMap()
     {
         currentCells = null;
+        mapVisible = false;
+        // 等這一局的新 MAP 時，把上一局的格子和出口藏起來。
+        if (tiles != null)
+        {
+            foreach (Renderer tile in tiles)
+                tile.enabled = false;
+        }
         if (trapField != null)
             trapField.ClearMap();
     }
@@ -60,7 +80,7 @@ public sealed class MapGrid : MonoBehaviour
     public bool TryGetCellCenter(char symbol, out Vector3 center)
     {
         // IndexOf 回傳符號在 MAP 裡的索引。找不到或還沒收到 MAP 時，回傳 false。
-        int index = currentCells?.IndexOf(symbol) ?? -1;
+        int index = mapVisible ? currentCells.IndexOf(symbol) : -1;
         center = index >= 0 ? tiles[index].transform.position : Vector3.zero;
         return index >= 0;
     }
