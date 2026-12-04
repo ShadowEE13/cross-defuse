@@ -58,17 +58,15 @@ static void drawOneDigit() {
 static void tickForSecond(uint16_t sec, uint32_t now) {
   if (sec == 0) return;   // 歸零：等樹莓派的 GAME_OVER
   if (sec > TICK_SLOW_ABOVE_S) {
-    if (sec % TICK_SLOW_EVERY_S == 0) soundPlay(Sound::TICK_SOFT, now);   // 300–121：每 5 秒很輕一聲
+    if (sec % TICK_SLOW_EVERY_S == 0) soundPlay(Sound::TICK, now);        // 300–121：每 5 秒
   } else if (sec > TICK_MID_ABOVE_S) {
     if (sec % TICK_MID_EVERY_S == 0) soundPlay(Sound::TICK, now);         // 120–61：每 2 秒
   } else if (sec == TICK_WARN1_S) {
     soundPlay(Sound::WARN, now, 2);                                        // 60 秒：警告兩聲
   } else if (sec == TICK_WARN2_S) {
     soundPlay(Sound::WARN, now, 3);                                        // 30 秒：警告三聲
-  } else if (sec > TICK_WARN2_S) {
-    soundPlay(Sound::TICK, now);                                           // 59–31：每秒
-  } else if (sec > TICK_RISE_ABOVE_S) {
-    soundPlay(Sound::TICK_RISE, now, (uint8_t)(TICK_WARN2_S - sec));       // 29–11：每秒、音高漸升
+  } else if (sec > TICK_FAST_ABOVE_S) {
+    soundPlay(Sound::TICK, now);                                           // 59–31、29–11：每秒（同一個音高）
   } else {
     soundPlay(Sound::TICK_FAST, now);                                      // 10–1：換秒那一下
   }
@@ -77,7 +75,7 @@ static void tickForSecond(uint16_t sec, uint32_t now) {
 // 秒內的滴答：10–6 秒每 TICK_HALF_MS、5–1 秒每 TICK_QUARTER_MS（換秒那一下在 tickForSecond）。
 // 以換秒的時間為基準排，被別的音效擋掉就跳過，下一聲照原本的節奏
 static void subTicks(uint16_t sec, uint32_t now) {
-  if (sec == 0 || sec > TICK_RISE_ABOVE_S) return;
+  if (sec == 0 || sec > TICK_FAST_ABOVE_S) return;
   uint16_t step = sec > TICK_HALF_ABOVE_S ? TICK_HALF_MS : TICK_QUARTER_MS;
   uint32_t n = (now - secStart_) / step;
   if (n <= subDone_ || n * step >= 1000) return;
@@ -115,8 +113,6 @@ void countdownUpdate(uint32_t now) {
       case Stage::FINAL: soundPlay(Sound::CHIME, now); break;       // 拉桿解鎖、鑰匙盒開鎖
       default: break;
     }
-  } else if (G.events & EV_MOVED) {
-    soundPlay(Sound::MOVE, now);                 // 平台開始移動（約 MOVE_SOUND_MS，到位喀一聲）
   }
 
   if (G.events & (EV_STATE | EV_GAME_START)) timeKnown_ = true;

@@ -10,8 +10,8 @@
 //   5 失誤 STRIKE
 //   4 開局 START、按鈕解除 BUTTON_OK、進 SYNC、進 DEFUSE、拉桿解鎖／開鎖 CHIME、倒數 60／30 秒警告 WARN
 //   3 同步鎖對準 ALIGN
-//   2 平台移動 MOVE、喀 CLICK
-//   1 倒數滴答（TICK_SOFT、TICK、TICK_RISE、TICK_FAST）：被打斷就跳過，下一聲照原本的節奏
+//   1 倒數滴答（TICK、TICK_FAST）：被打斷就跳過，下一聲照原本的節奏
+// 12/3 實測後：拿掉「很輕的滴答」和「29–11 秒音高漸升」（破音），拿掉平台移動音（按方向鈕本身就有回饋）
 // ============================================================
 #include <Arduino.h>
 
@@ -22,8 +22,7 @@ struct Note {
 
 enum class Sound : uint8_t {
   NONE,
-  TICK_SOFT, TICK, TICK_RISE, TICK_FAST,   // 倒數滴答（TICK_RISE 的參數＝音高第幾階）
-  CLICK, MOVE,                             // 中性：喀、平台移動
+  TICK, TICK_FAST,                         // 倒數滴答
   ALIGN,                                   // 同步鎖兩邊都對準（參數＝第幾聲，音高漸升）
   START, BUTTON_OK, SYNC_ENTER, DEFUSE_OK, CHIME, WARN,   // 提示（WARN 的參數＝響幾聲）
   STRIKE,                                  // 失誤（參數＝第幾次，第 2 次起更急）

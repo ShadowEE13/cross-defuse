@@ -7,32 +7,17 @@ static const uint16_t LO = (uint16_t)(P * 2UL / 3);   // 低一點
 static const uint16_t MID = (uint16_t)(P * 3UL / 4);
 static const uint16_t MID2 = (uint16_t)(P * 5UL / 6);
 static const uint16_t HI = (uint16_t)(P * 5UL / 4);   // 比最響的高一點（也比較刺）
-static const uint16_t SOFT = (uint16_t)(P / 3);       // 離共振點遠：比較小聲
+static const uint16_t SOFT = (uint16_t)(P / 3);       // 低音（失誤的低高交替用）
 static const uint16_t RUMBLE = (uint16_t)(P / 12);
-
-// 平台移動音的時間分配（總長 MOVE_SOUND_MS，和樹莓派 config.yaml 的 move_time_ms 一致）
-static const uint8_t MOVE_RISE_N = 6;                                   // 啟動上滑：6 階
-static const uint16_t MOVE_RISE_MS = (uint16_t)(MOVE_SOUND_MS * 15UL / 100);   // 150 ms
-static const uint16_t MOVE_GLIDE_MS = (uint16_t)(MOVE_SOUND_MS * 70UL / 100);  // 700 ms
-static const uint16_t MOVE_GLIDE_STEP = 35;                              // 兩個相近頻率每 35 ms 交替
-static const uint8_t MOVE_GLIDE_N = (uint8_t)(MOVE_GLIDE_MS / MOVE_GLIDE_STEP);
-static const uint16_t MOVE_CLICK_MS = 15;
-static const uint16_t MOVE_GAP_MS =
-    (uint16_t)(MOVE_SOUND_MS - MOVE_RISE_MS - (uint16_t)MOVE_GLIDE_N * MOVE_GLIDE_STEP - MOVE_CLICK_MS);
-static const uint16_t MOVE_F0 = (uint16_t)(P / 4), MOVE_F1 = (uint16_t)(P / 2);   // 上滑從 P/4 到 P/2
 
 static const uint8_t LOSE_SLIDE_N = 40;   // 爆炸：高音快速下滑（每階 25 ms，加顫動）
 static const uint8_t LOSE_RUMBLE_N = 24;  // 接著低音顫動（每階 40 ms）
 
 uint8_t soundNoteCount(Sound s, uint8_t param) {
   switch (s) {
-    case Sound::TICK_SOFT:
     case Sound::TICK:
-    case Sound::TICK_RISE:
     case Sound::TICK_FAST:
-    case Sound::CLICK:
     case Sound::ALIGN: return 1;
-    case Sound::MOVE: return MOVE_RISE_N + MOVE_GLIDE_N + 2;   // ＋停頓＋到位喀
     case Sound::START: return 7;                               // 三短（含停頓）一長
     case Sound::BUTTON_OK: return 2;
     case Sound::SYNC_ENTER: return 5;
@@ -48,28 +33,11 @@ uint8_t soundNoteCount(Sound s, uint8_t param) {
 
 Note soundNote(Sound s, uint8_t param, uint8_t i) {
   switch (s) {
-    case Sound::TICK_SOFT: return {SOFT, 8};    // 很輕：離共振點遠、很短
-    case Sound::TICK: return {MID, 20};
-    case Sound::TICK_RISE: {                    // 30→11 秒：從 MID 一階一階升到 P
-      uint8_t k = param > 19 ? 19 : param;
-      return {(uint16_t)(MID + (uint32_t)(P - MID) * k / 19), 30};
-    }
+    case Sound::TICK: return {MID, 20};          // 300–11 秒的滴答都是這一聲（12/3：很輕的版本破音、音高漸升破音，改成同一聲）
     case Sound::TICK_FAST: return {P, 35};
-    case Sound::CLICK: return {P, 4};
-    case Sound::ALIGN: {                        // 對準：每聲高一點，最高到 HI
+    case Sound::ALIGN: {                        // 對準：每聲高一點，最高到 P（再高容易破音）
       uint32_t f = LO + (uint32_t)P * param / 16;
-      return {(uint16_t)(f > HI ? HI : f), 40};
-    }
-    case Sound::MOVE: {
-      if (i < MOVE_RISE_N)                      // 啟動：上滑
-        return {(uint16_t)(MOVE_F0 + (uint32_t)(MOVE_F1 - MOVE_F0) * i / (MOVE_RISE_N - 1)),
-                (uint16_t)(MOVE_RISE_MS / MOVE_RISE_N)};
-      i -= MOVE_RISE_N;
-      if (i < MOVE_GLIDE_N)                     // 滑行：兩個相近的頻率交替
-        return {(uint16_t)((i % 2) ? MOVE_F1 * 106UL / 100 : MOVE_F1), MOVE_GLIDE_STEP};
-      i -= MOVE_GLIDE_N;
-      if (i == 0) return {0, MOVE_GAP_MS};
-      return {P, MOVE_CLICK_MS};                // 到位：喀
+      return {(uint16_t)(f > P ? P : f), 40};
     }
     case Sound::START: {                        // 三短一長
       static const Note N[] = {{MID, 90}, {0, 160}, {MID, 90}, {0, 160}, {MID, 90}, {0, 160}, {P, 600}};
@@ -126,11 +94,7 @@ static uint8_t priority(Sound s) {
     case Sound::CHIME:
     case Sound::WARN: return 4;
     case Sound::ALIGN: return 3;
-    case Sound::MOVE:
-    case Sound::CLICK: return 2;
-    case Sound::TICK_SOFT:
     case Sound::TICK:
-    case Sound::TICK_RISE:
     case Sound::TICK_FAST: return 1;
     default: return 0;
   }

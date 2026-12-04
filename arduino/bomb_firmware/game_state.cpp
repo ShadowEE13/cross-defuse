@@ -180,8 +180,6 @@ bool gameHandle(Msg &m, uint32_t now) {
   } else if (is(cmd, PSTR("POS"))) {
     if (m.argc != 3 || !toInt(m.argv[1], 0, MAP_MAX - 1, a) || !toInt(m.argv[2], 0, MAP_MAX - 1, b) || !inMap(a, b))
       return false;
-    // 平台移動音效：EXPLORE 中真的換了位置才算（開局資料、HELLO 後補送的 POS 都在 IDLE／OVER 時到，不算）
-    if (G.stage == Stage::EXPLORE && (a != G.posX || b != G.posY)) G.events |= EV_MOVED;
     G.posX = (int8_t)a;
     G.posY = (int8_t)b;
     G.events |= EV_POS;
