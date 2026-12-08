@@ -7,6 +7,7 @@
 #include "input.h"
 #include "panel_text.h"
 #include "protocol.h"
+#include "sound.h"
 
 static DebouncedInput btn_;
 // 只認「模組有效時剛按下」的那一下（fell）：開局前就按著、或常閉的線斷了一直讀成按著，都沒有新的 fell，
@@ -55,6 +56,7 @@ static void judge(uint32_t now) {
   }
   if (ok) {
     proto::sendSolved(MOD_NAME_BUTTON);
+    soundPlay(Sound::BUTTON_OK, now);   // 兩音上升（失敗的音效等樹莓派的 STRIKE）
     solvedLocal_ = true;
   } else {
     proto::sendFail(MOD_NAME_BUTTON);
