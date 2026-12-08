@@ -13,8 +13,8 @@
   v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除
   ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台
   ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件
-  ④ 同步鎖：POT／LEVER 轉送與重送、對準維持 1.5 秒 → STAGE,DEFUSE（這一版）
-  ⑤ 拔線、結尾（features.finale）、勝利
+  ④ 同步鎖：POT／LEVER 轉送與重送、對準維持 1.5 秒 → STAGE,DEFUSE
+  ⑤ 拔線（SOLVED／FAIL,WIRES）、結尾（features.finale：UNLOCK、FINAL）、勝利（這一版）
 
 協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
 """
@@ -82,7 +82,7 @@ class GameConfig:
     state_interval_ms: int = 200          # 對 PC 送 STATE 的週期
     arduino_state_interval_ms: int = 1000  # 對 Arduino 送 STATE 的週期
     morse: bool = True                     # features.morse：12/3 砍摩斯碼時設 false
-    finale: bool = False                   # features.finale：結尾（UNLOCK、FINAL）；⑤ 才用到
+    finale: bool = False                   # features.finale：拔對線後進結尾（UNLOCK、FINAL）；false 直接贏
     trap_cooldown_ms: int = 2000           # trap.cooldown_ms：FAIL,TRAP 算失誤後多久內不再算（4.5）
     move_time_ms: int = 1000               # game.move_time_ms：平台移一格要多久，這段時間內忽略新的方向（4.5）
     platform_input: str = "buttons"        # features.platform_input：buttons（DIR）或 voice（KW，選做）
@@ -377,10 +377,10 @@ class Game:
             out += self._on_module(msg.cmd, name, now)
         elif name == "TRAP":
             out += self._on_trap(now)
-        else:
-            # WIRES、UNLOCK、FINAL：⑤ 才做（features.finale 決定拔對線後進 UNLOCK 還是直接贏）。
-            # 現在不會進到 DEFUSE 以後的階段，照 PROTOCOL 3.1「不在目前階段的輸入一律忽略」
-            log.info("（⑤ 才做）%s 的 %s,%s：只回 ACK", source, msg.cmd, name)
+        elif name == "WIRES":
+            out += self._on_wires(msg.cmd, now)
+        else:  # UNLOCK（PC）、FINAL（Arduino），都只有 SOLVED
+            out += self._on_finale_step(name, now)
         return out
 
     def _on_trap(self, now: float) -> list[Outbound]:
@@ -413,6 +413,46 @@ class Game:
             log.info("%s 解除（solved_mask=%d）", name, self.solved_mask)
             return self._check_sync(now)  # 平台本來就停在 E：解除最後一個模組時馬上進 SYNC
         return self._strike(name, now)
+
+    # --- 拔線、結尾、勝利（PROTOCOL 3.1、4.4 的表） ---
+
+    def _on_wires(self, cmd: str, now: float) -> list[Outbound]:
+        """SOLVED／FAIL,WIRES（Arduino 判的，PROTOCOL 4.4）：只在 DEFUSE 算。
+        拔對：記入 solved_mask；結尾開著進 UNLOCK，關著直接 GAME_OVER,WIN,DEFUSED。
+        拔錯：直接爆炸 GAME_OVER,LOSE,WIRE（不是失誤，不看失誤數）。"""
+        if self.stage != DEFUSE:
+            # 3.1：EXPLORE 拔線之類的一律忽略、不算失誤（Arduino 照理只在 DEFUSE 才判）
+            log.info("%s,WIRES 不在 DEFUSE（現在 %s），忽略", cmd, self.stage)
+            return []
+        if cmd == "FAIL":
+            log.info("拔錯線：爆炸")
+            return self._game_over("LOSE", "WIRE", now)
+        self.solved_mask |= 1 << MODULE_BITS["WIRES"]
+        log.info("拔對線（solved_mask=%d）", self.solved_mask)
+        if not self.cfg.finale:
+            # 3.1：結尾關掉時拔對線直接贏，倒數停在這一刻
+            return self._game_over("WIN", "DEFUSED", now)
+        return self._enter(UNLOCK, "VR 拉桿解鎖", now)
+
+    def _on_finale_step(self, name: str, now: float) -> list[Outbound]:
+        """結尾（PROTOCOL 3.1、4.4）：SOLVED,UNLOCK（PC，VR 拉下拉桿）只在 UNLOCK 算 → FINAL；
+        SOLVED,FINAL（Arduino，鑰匙 OFF → ON）只在 FINAL 算 → GAME_OVER,WIN,DEFUSED。
+        features.finale 關掉時不會進到這兩個階段，送來也一律忽略。"""
+        need = UNLOCK if name == "UNLOCK" else FINAL
+        if self.stage != need:
+            log.info("SOLVED,%s 只在 %s 算（現在 %s），忽略", name, need, self.stage)
+            return []
+        if name == "UNLOCK":
+            return self._enter(FINAL, "Arduino 開蓋、等鑰匙轉到 ON", now)
+        log.info("拆彈鑰匙轉到 ON")
+        return self._game_over("WIN", "DEFUSED", now)
+
+    def _enter(self, stage: str, what: str, now: float) -> list[Outbound]:
+        """進入下一個階段，送 STAGE 給兩端（倒數照跑，3.1）。"""
+        self.stage = stage
+        log.info("進入 %s：%s（剩 %d 秒）", stage, what, self.remaining_sec)
+        line = format_msg("STAGE", stage)
+        return [Outbound(PC, line), Outbound(ARDUINO, line)]
 
     def _check_sync(self, now: float) -> list[Outbound]:
         """進入 SYNC 的三個條件同時成立才送 STAGE,SYNC（PROTOCOL 3.1）：
@@ -503,8 +543,7 @@ class Game:
         self.stage = DEFUSE
         log.info("同步鎖解開（solved_mask=%d）：進入 DEFUSE（剩 %d 秒）", self.solved_mask,
                  self.remaining_sec)
-        # TODO(⑤)：DEFUSE 時收 SOLVED／FAIL,WIRES
-        line = format_msg("STAGE", DEFUSE)
+        line = format_msg("STAGE", DEFUSE)  # 之後拔線：_on_wires
         return [Outbound(PC, line), Outbound(ARDUINO, line)]
 
     def _strike(self, why: str, now: float) -> list[Outbound]:

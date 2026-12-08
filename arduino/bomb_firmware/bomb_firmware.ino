@@ -19,6 +19,7 @@
 #include "modules.h"
 #include "button.h"
 #include "sync_lock.h"
+#include "wires.h"
 
 static proto::LineReader reader;
 
@@ -70,6 +71,10 @@ static void dumpState(uint32_t now) {
   Serial.print((int)syncServoValue());      // SG90 現在指著的值 0–100（-1＝還沒寫過）
   Serial.print(F(",pulse="));
   Serial.print(syncServoActive() ? 1 : 0);  // 1＝正在送脈波（剛轉過），0＝停下來 1 秒後停送
+#endif
+#if ENABLE_WIRES
+  Serial.print(F(",wires="));
+  for (uint8_t i = 0; i < 5; ++i) Serial.print((wiresMissingMask() & (1 << i)) ? '0' : '1');   // 線 1–5：1＝插著、0＝拔掉
 #endif
   Serial.print(F(",dropped="));
   Serial.print(reader.dropped());

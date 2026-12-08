@@ -38,6 +38,10 @@ Mega 到手之前，可以先在 [Wokwi](https://wokwi.com) 模擬器上用 Mega
 
 Serial Monitor 依序打 `MODULES,13`、`CFG,SYNC,3,6`、`GAME_START,300`、`STAGE,SYNC`：馬上印出一行 `POT,<值>`，之後拖曳同步鎖旋鈕（`pot_sync`）會一直印新的 `POT`；打 `LEVER,0`、`LEVER,100`、`LEVER,67`，SG90（`servo1`）的舵臂跟著轉。模擬器的舵臂角度只是參考，實體要照 arduino/README「SG90 校正」對刻度貼紙。
 
+## 拔線（⑥）在 Wokwi 上試
+
+開機後 `DUMP` 看 `wires=`：5 個滑動開關都撥到「插著」那邊要是 `wires=11111`，不對就照上表把 `wireN:1` 改成 `wireN:3`。接著打 `MODULES,13`、`CFG,WIRES,2`、`GAME_START,300`、`STAGE,DEFUSE`，撥第 2 個開關（黃）印出 `SOLVED,…,WIRES`；再開一局撥別的開關印出 `FAIL,…,WIRES`。
+
 ## 和實體接線不同的地方
 
 - 模擬器裡所有元件都從 Mega 的 5V 供電；**實體接線時兩顆伺服馬達和點矩陣要接行動電源的 5V**（見 `hardware/README.md`）。

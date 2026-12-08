@@ -8,6 +8,8 @@
     python server.py --seed 42                         # 固定地圖（同一個種子、同樣的開局順序＝同樣的地圖）
 
 正式開局、重開由 Unity 送 START,<seq>／RESET,<seq>（PROTOCOL 4.8），不用加 --debug。
+樹莓派上平常由 systemd 的 cross-defuse 服務在背景執行（deploy/cross-defuse.service）；
+要手動跑之前先 sudo systemctl stop cross-defuse，不然 UDP port 會被佔用。
 
 指令格式見 protocol/PROTOCOL.md；架構說明見 rpi-server/README.md。
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import logging
 import queue
+import signal
 import sys
 import threading
 import time
@@ -88,11 +91,27 @@ def err_line(raw: str) -> str:
     return f"ERR,{cleaned or '_'}\n"
 
 
+def probe_settings(ard: dict) -> tuple[float, float]:
+    """serial.arduino.probe_interval_sec／probe_timeout_sec（PROTOCOL v0.5 4.1）。
+    沒寫用 2.0／5.0；probe_interval_sec 寫 0 就不探測。逾時要大於間隔的 2 倍，
+    漏掉一次回覆才不會誤判，不是的話啟動時警告（照設定執行）。"""
+    interval = float(ard.get("probe_interval_sec", 2.0))
+    timeout = float(ard.get("probe_timeout_sec", 5.0))
+    if interval <= 0:
+        log.warning("serial.arduino.probe_interval_sec 是 %s：不探測 Arduino 卡住（PROTOCOL 4.1）", interval)
+        return 0.0, 0.0
+    if timeout <= 2 * interval:
+        log.warning("serial.arduino.probe_timeout_sec（%s）應該大於 probe_interval_sec（%s）的 2 倍，"
+                    "不然漏掉一次 ACK,HELLO 就會誤判 Arduino 卡住、重新開埠", timeout, interval)
+    return interval, timeout
+
+
 class Server:
     def __init__(self, cfg: dict, arduino_url: str | None, debug: bool = False,
                  seed: int | None = None) -> None:
         self.events: queue.Queue = queue.Queue()
         self._stop = threading.Event()
+        self._stop_reason = ""
         self.game = Game(GameConfig.from_config(cfg, debug=debug, seed=seed))
 
         net = cfg.get("network", {})
@@ -105,10 +124,12 @@ class Server:
         url = arduino_url or str(ard.get("port", ""))
         if not url or "TODO" in url:
             raise SystemExit("config.yaml 的 serial.arduino.port 還沒填（或用 --arduino 指定）")
+        probe_interval, probe_timeout = probe_settings(ard)
         self.serials[ARDUINO] = SerialLink(
             ARDUINO, url, int(ard.get("baudrate", 115200)), self.events,
             boot_wait=float(ard.get("boot_wait_sec", 2.0)),
             line_gap=float(ard.get("line_gap_ms", 5)) / 1000.0,
+            probe_interval=probe_interval, probe_timeout=probe_timeout,
         )
         mx = ser_cfg.get("max78000", {})
         if mx.get("enabled", False):
@@ -141,13 +162,17 @@ class Server:
                 self.dispatch(out)
         except KeyboardInterrupt:
             log.info("收到 Ctrl+C，結束")
+        else:
+            if self._stop_reason:
+                log.info("%s，結束", self._stop_reason)
         finally:
             self.udp.close()
             for link in self.serials.values():
                 link.close()
 
-    def stop(self) -> None:
-        """讓 run() 結束（測試用；平常按 Ctrl+C）。"""
+    def stop(self, reason: str = "") -> None:
+        """讓 run() 結束：手動跑時按 Ctrl+C；systemd（systemctl stop、kill）送 SIGTERM 時由 main() 呼叫。"""
+        self._stop_reason = reason
         self._stop.set()
 
     @staticmethod
@@ -235,6 +260,14 @@ def main(argv: list[str] | None = None) -> None:
         server = Server(cfg, args.arduino, debug=args.debug, seed=args.seed)
     except ValueError as exc:  # 例如 features.platform_input 填錯
         raise SystemExit(f"設定檔有誤：{exc}") from exc
+    except OSError as exc:  # UDP port 被佔用：通常是背景的 systemd 服務還在跑
+        port = cfg.get("network", {}).get("listen_port", 5005)
+        log.error("開不了 UDP port %s：%s", port, exc)
+        raise SystemExit(f"開不了 UDP port {port}（{exc}）。另一支伺服器還在跑？"
+                         "樹莓派上先 sudo systemctl stop cross-defuse 再手動執行") from exc
+
+    # systemctl stop、kill 送的是 SIGTERM：停主迴圈、關連線，正常結束（log 會記一行）
+    signal.signal(signal.SIGTERM, lambda signum, frame: server.stop("收到 SIGTERM（systemctl stop 或 kill）"))
     server.run()
 
 

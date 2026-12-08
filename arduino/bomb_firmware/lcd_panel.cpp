@@ -6,6 +6,9 @@
 #include "game_state.h"
 #include "modules.h"
 #include "panel_text.h"
+#if ENABLE_WIRES
+#include "wires.h"
+#endif
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>   // Library：LiquidCrystal I2C（Frank de Brabander）
 
@@ -74,6 +77,11 @@ void lcdBegin() {
 void lcdUpdate(uint32_t now) {
   (void)now;
   formatLcdLine1(target_[0], G, exploreText_);
+#if ENABLE_WIRES
+  // 開局檢查（PROTOCOL 3.1）：EXPLORE 時有線沒插好，第 1 行改成提示插回去，插好就換回原本的內容
+  uint8_t missing = wiresMissingMask();
+  if (G.stage == Stage::EXPLORE && missing) formatWireHint(target_[0], missing);
+#endif
   // 還沒收到序號、或在 IDLE（開機、RESET 之後的開局前畫面，PROTOCOL v0.4 4.8）：SERIAL ----
   bool showSerial = (G.cfgMask & CFG_SERIAL) && G.stage != Stage::IDLE;
   formatLcdLine2(target_[1], showSerial ? G.serial : "");

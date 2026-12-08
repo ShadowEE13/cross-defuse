@@ -27,7 +27,7 @@ Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所
 
 1. 用 USB 把 Arduino 接到電腦
 2. Arduino IDE 開啟 `bomb_firmware/bomb_firmware.ino`
-3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）和同步鎖（`ENABLE_SYNC`）；倒數、LCD、點矩陣要先裝好上表的 library（同步鎖用的 Servo 是 IDE 內建的，不用裝）。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
+3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）、同步鎖（`ENABLE_SYNC`）和拔線（`ENABLE_WIRES`，只在 Mega 預設打開）；倒數、LCD、點矩陣要先裝好上表的 library（同步鎖用的 Servo 是 IDE 內建的，不用裝）。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
 4. Tools → Board 選 **Arduino Mega or Mega 2560**（Uno 階段選 Arduino Uno），Port 選對應的序列埠
 5. Upload
 6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：`python server.py --arduino COM5`）
@@ -65,10 +65,11 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 - 方向鈕（③）：只在 `EXPLORE` 送 `DIR,UP`／`DOWN`／`LEFT`／`RIGHT`，按一下送一次（按住不連發）；`IDLE`、`SYNC` 等階段按了沒反應。
 - 按鈕模組（⑤）：見下面「按鈕模組單獨測」。
 - 同步鎖（④）：見下面「同步鎖單獨測」。
+- 拔線（⑥）：見下面「拔線單獨測」。
 - `STAGE,IDLE`（RESET）：LCD 回到 `CROSS DEFUSE`／`SERIAL ----`、TM1637 顯示下一個 `STATE` 的秒數、失誤燈依 `STATE` 熄掉、蜂鳴器馬上停、點矩陣整片關掉、方向鈕沒反應。
 - LCD 不亮或亂碼：先轉 I2C 轉接板上的可變電阻調對比；還是不行就把 `config.h` 的 `LCD_I2C_ADDR` 從 `0x27` 改成 `0x3F`。
 - LCD 換字時會看到字一個一個出來（整行大約 0.1 秒）：這是故意的，見下面「loop() 一輪的時間」。
-- TM1637 亂碼或少段：把 `config.h` 的 `TM1637_BIT_DELAY_US` 從 20 調大（例如 50），再用 `DUMP` 確認 `loopmax_us`。
+- TM1637 亂碼或少段：把 `config.h` 的 `TM1637_BIT_DELAY_US` 從 10 調大（例如 20、50），再用 `DUMP` 確認 `loopmax_us`。
 
 ### 按鈕模組單獨測（⑤）
 
@@ -124,6 +125,25 @@ STAGE,IDLE                  → SG90 回到刻度 0
 - 方向相反（`LEVER` 變大，指針往刻度 0 轉）：把這兩個數字對調。
 - 整個偏一格：把舵臂拔起來轉一齒再裝回去，讓 `LEVER,0` 剛好指到刻度 0。
 
+### 拔線單獨測（⑥）
+
+5 條線由左到右 1–5＝紅、黃、綠、藍、白，一端接腳位、一端接 GND：插著＝LOW、拔掉＝HIGH。**只在 `DEFUSE` 算數**，而且只認這局第一條被拔掉的線：
+
+```
+MODULES,13
+CFG,SERIAL,4827
+CFG,WIRES,2                 → 答案是第 2 條（黃）
+GAME_START,300              → 有線沒插的話，LCD 第 1 行顯示 PLUG IN <顏色>，插好就恢復
+STAGE,DEFUSE                → LCD 第 1 行 PULL ONE WIRE
+（拔黃線）                  → SOLVED,<seq>,WIRES；拔別條 → FAIL,<seq>,WIRES
+```
+
+- 送出之後這局就鎖住，再拔別條也不送（樹莓派收到拔錯就 `GAME_OVER,LOSE,WIRE`；結尾關著時拔對就 `GAME_OVER,WIN,DEFUSED`）。下一個 `GAME_START` 或回到 `IDLE` 才解開。
+- 「被拔掉」是插著 → 拔掉的那一下（防彈跳 50 ms，`WIRE_DEBOUNCE_MS`）。進 `DEFUSE` 前就沒插的線不算；插回去再拔就算。`EXPLORE`、`SYNC` 時拔線一律忽略。
+- 開局檢查（PROTOCOL 3.1）：`EXPLORE` 時有線沒插好，LCD 第 1 行改成 `PLUG IN RG` 這樣（沒插的線的顏色：R 紅、Y 黃、G 綠、B 藍、W 白），插好就換回原本的內容；不回報樹莓派。
+- `DUMP` 多一個欄位：`wires=11111`（線 1–5，1＝插著、0＝拔掉），可以拿來查哪條線接觸不良。
+- 線要插緊：`DEFUSE` 時接觸不良超過 50 ms 就會當成拔掉（拔錯就爆炸）。
+
 ### 點矩陣方向
 
 地圖的 `(0, 0)` 是左上角，`y` 往下。點矩陣模組裝到盒子上的方向不一定一樣，先用下面這串確認（Serial Monitor 一行一行送）：
@@ -153,12 +173,13 @@ python arduino/tools/serial_burst.py COM5 --seconds 30     # 跑久一點
 
 Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 個字元，所以樹莓派連續送資料時（開局資料、補送整局，一次 200 多 bytes），`loop()` 每一輪都要在約 5.5 ms 內回來讀，不然後面的字元會被丟掉（症狀：點矩陣沒地圖、少一行 `CFG`、回 `ERR` 一行亂掉的字）。LCD（I2C，送一個字約 1.5 ms）和 TM1637（bit-bang）是最慢的，所以：
 
-- 兩個都只寫有變的地方；一輪 `loop()` 只給一次「慢的輸出」機會（`modules.h` 的 `slowOutputTake()`）：TM1637 一次寫一位數、LCD 一次最多 `LCD_BYTES_PER_SLOT`（2）個位元組，剩下的下一輪再寫。
+- 兩個都只寫有變的地方；一輪 `loop()` 只給一次「慢的輸出」機會（`modules.h` 的 `slowOutputTake()`）：TM1637 一次寫一位數、LCD 一次最多 `LCD_BYTES_PER_SLOT`（1）個位元組，剩下的下一輪再寫。
 - 正在收一行（收到一半，或緩衝裡還有字元）時，這一輪不做慢的輸出，先把資料收完。
 - `DUMP` 會印出 `loopmax_us=`：上次 `DUMP` 之後最慢的一輪花了幾 µs（印完歸零，`DUMP` 自己那一輪不算）。接上 LCD、TM1637 後，跑一局再 `DUMP`，**要在 5000 以下**。
-- 點矩陣（③）也照這個做法：有變的列在同一輪一起寫（寫一列約 0.2 ms，整片約 1.6 ms），算一次慢的輸出；排在倒數之後、LCD 之前。每 1 秒重送設定（④，5 個暫存器約 1.2 ms）也是一次慢的輸出，整片重畫留到下一次。
+- 點矩陣（③）也照這個做法：有變的列一輪最多寫 `MATRIX_ROWS_PER_SLOT`（4）列（一列約 0.25 ms），算一次慢的輸出；排在倒數之後、LCD 之前。每 1 秒重送設定（④，5 個暫存器約 1.2 ms）也是一次慢的輸出，整片重畫留到下一次。
 - 同步鎖（④）不佔慢的輸出：讀旋鈕（`analogRead` 約 0.1 ms）、改 SG90 的角度（只改計時器的設定值）都很快。
 - TM1637 每 2 秒重寫 4 位數（④）也照平常的做法：一輪一位、走慢的輸出。
+- ⑦ 全部模組一起接之前把最慢的一輪壓低（11/27 ⑥ 實測 4476 µs，離 5000 太近）：LCD 一輪 2 個位元組改 1 個（約 3 ms → 1.5 ms）、點矩陣一輪最多 4 列（約 2 ms → 1 ms）、TM1637 bit delay 20 改 10 µs（寫一位數約 3 ms → 1.7 ms）。代價是 LCD 整行換字慢一倍（約 0.1–0.2 秒）、點矩陣整片重畫分兩輪，看不出來。
 - 實機用 `tools/serial_burst.py` 量（見上面「壓力測試」）。
 - 電腦上的測試會模擬這件事：照 115200 baud 的速度送一大串資料、假的 LCD／TM1637 照估計值花時間，檢查接收緩衝沒有滿過、`loopmax_us` 在 5000 以下。
 
@@ -180,10 +201,12 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
 | `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB 燈條：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
+| `wires.h/.cpp` | ⑥ 拔線：`DEFUSE` 時第一條被拔掉的線判 `SOLVED`／`FAIL,WIRES`，之後鎖住；`EXPLORE` 時沒插好的線給 LCD 提示（`ENABLE_WIRES`） |
 | `sync_lock.h/.cpp` | ④ 同步鎖：旋鈕 → `POT`（只在 `SYNC`、變化超過 2 才送）、`LEVER` → SG90 指針（`ENABLE_SYNC`） |
 | `matrix.h/.cpp` | ③ 點矩陣（MAX7219）：只寫有變的列，走慢的輸出；④ 每 1 秒重送設定、重畫整片（斷電後自動恢復）（`ENABLE_MATRIX`） |
 | `matrix_frame.h/.cpp` | ③ 點矩陣的畫面計算（地圖、平台、閃法、`IDLE` 不畫、方向轉換），沒有硬體，可以在電腦上測 |
 | `../tools/serial_burst.py` | 實機壓力測試（見上面「壓力測試」） |
+| `../tools/boot_probe.py` | Mega 卡在開機程式的驗證實驗：一直送資料時按 RESET 會不會卡住、停送後多久恢復（`python arduino/tools/boot_probe.py COM15`；`--line HELLO --interval 2` 模擬每 2 秒送 HELLO 探測） |
 
 ### 加一個模組的方式
 
@@ -219,7 +242,7 @@ Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」�
 
 - 按鈕（含鑰匙開關）、拔線都用 `INPUT_PULLUP`：按鈕另一腳接 GND，按下＝LOW；拔線一端接腳位、一端接 GND，插著＝LOW、拔掉＝HIGH。大按鈕是常閉接點，放著＝LOW、按下＝HIGH，韌體用 `BIG_BUTTON_NC 1` 反過來。
 - RGB 只用開／關：紅、藍、黃（紅＋綠）、白（紅＋綠＋藍），不需要 PWM 腳。RGB 是共陽：長腳接 5V，三色各串 220 Ω 接 D8–10，腳位 LOW 才亮（`RGB_COMMON_ANODE 1`）。
-- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（開蓋＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON` 在 Uno 上預設是 0；要在 Uno 上測按鈕，改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
+- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（開蓋＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON`、`ENABLE_WIRES` 在 Uno 上預設是 0；要在 Uno 上測按鈕或拔線（一次一個），改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
 
 ## 用 Wokwi 模擬（零件到手前）
 

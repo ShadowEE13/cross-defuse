@@ -12,6 +12,7 @@
     solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved UNLOCK
     lever <0–100>   LEVER,<值>（VR 拉桿），例如 lever 67
     aim             拉桿對準這局的拉桿目標（從收到的 CFG,SYNC 算）
+    solved UNLOCK   VR 拉下出口的拉桿（結尾開著時，UNLOCK 階段才算）
     其他任何文字    原封不動送出，例如 LEVER,30
     q               結束
 - SYNC 時伺服器每 200 ms 會重送 POT，只在數值改變時印（加 --show-state 全印）
@@ -34,7 +35,7 @@ import sys
 import threading
 import time
 
-from keys import Keys, MapView, StateFilter, SyncTargets  # 同一個資料夾的 tools/keys.py
+from keys import Answers, Keys, MapView, StateFilter  # 同一個資料夾的 tools/keys.py
 
 
 def main() -> None:
@@ -54,7 +55,7 @@ def main() -> None:
     sock.bind(("0.0.0.0", 0 if args.remote else args.listen_port))
     server = (args.host, args.server_port)
     # seq 跟 Unity 一樣從現在的 Unix 毫秒開始；遙控器模式的 start／reset 改送 DEBUG,…
-    targets = SyncTargets()
+    targets = Answers()
     keys = Keys({"h": "HELLO"}, seq_start=int(time.time() * 1000), unity_start=not args.remote,
                 dynamic={"aim": lambda: targets.aim("LEVER")})  # aim：拉桿對準這局的拉桿目標
     states = StateFilter(args.show_state)
