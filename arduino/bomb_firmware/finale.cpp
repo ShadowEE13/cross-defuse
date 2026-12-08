@@ -28,7 +28,8 @@ bool finaleLockActive() { return lock_.active(); }
 
 void finaleBegin() {
   key_.begin(PIN_FINAL_KEY, DEBOUNCE_MS, FINAL_KEY_INVERT);
-  lock_.begin(PIN_KEYBOX_SERVO, 544, 2400, KEYBOX_SERVO_HOLD_MS);
+  lock_.begin(PIN_KEYBOX_SERVO, 544, 2400, KEYBOX_SERVO_HOLD_MS, servoDegPerSToUs(KEYBOX_SERVO_DEG_PER_S),
+              KEYBOX_BOOT_DELAY_MS);
   setLock(false, millis());   // 開機：上鎖（遊戲中重開的話，樹莓派補送 STATE 帶回 FINAL 時再解鎖）
   inFinal_ = doneLocal_ = false;
 }

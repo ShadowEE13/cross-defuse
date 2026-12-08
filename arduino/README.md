@@ -60,7 +60,7 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 - 失誤燈：`STRIKE,1` 亮一顆（新亮的先快閃一下）；`GAME_OVER,LOSE,STRIKES` 時 3 顆一起閃。
 - 蜂鳴器：見下面「蜂鳴器音效」（輸了倒數會閃）。
 - LCD：第 1 行依階段顯示（`CROSS DEFUSE`、`FIND THE CLUES`、`LEVER TARGET 6`、`PULL ONE WIRE`、`LEVER UNLOCKED`、`TURN THE KEY`、`DEFUSED`／`BOOM`），第 2 行 `SERIAL 4827`（`IDLE` 時一律 `SERIAL ----`）。試 `STAGE,SYNC` 前先送 `CFG,SYNC,3,6`。
-- 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
+- 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz；那個模組解開後就不亮：`1`＝按鈕、`2`＝摩斯碼，看樹莓派 `STATE` 的 `solved_mask`，最慢 1 秒）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
 - 點矩陣自動恢復（④）：每 1 秒（`MATRIX_REFRESH_MS`）重送一次 MAX7219 的設定、重畫整片。電源軌比 Mega 晚通電、電源閃一下或接觸不良造成的整片全亮（卡在測試模式）、全暗，最多 1 秒自己恢復，不用重開 Mega；平常重送看不出來。線鬆了還是要插緊。
 - 方向鈕（③）：只在 `EXPLORE` 送 `DIR,UP`／`DOWN`／`LEFT`／`RIGHT`，按一下送一次（按住不連發）；`IDLE`、`SYNC` 等階段按了沒反應。
 - 按鈕模組（⑤）：見下面「按鈕模組單獨測」。
@@ -113,9 +113,10 @@ STAGE,IDLE                  → SG90 回到刻度 0
 - 旋鈕：進 `SYNC` 先送一次目前值，之後變化超過 2（`POT_SEND_DELTA`）才送 `POT,<0–100>`，轉得快時中間會送好幾行；兩行之間至少隔 20 ms（`POT_MIN_INTERVAL_MS`），旋鈕接觸不良、讀值亂跳時才不會塞滿 Serial。停下來的位置和最後送出的值最多差 2（樹莓派的容許誤差是 ±5.6，不影響判定）。樹莓派重新握手（`HELLO`）時也補送一次。
 - 旋鈕轉的方向和 `POT` 變大的方向相反：`config.h` 的 `SYNC_POT_REVERSE` 改 1（或對調旋鈕兩端的 5V、GND）。
 - SG90：刻度 = 值 × 9 / 100（每格 20°）。只在 `SYNC` 跟著 `LEVER` 轉，其他階段收到 `LEVER` 不動（PROTOCOL 4.6）；開機、回到 `IDLE`、收到 `GAME_START` 時回到刻度 0；解開（`DEFUSE`）或結束（`OVER`）時停在最後的位置。
+- **SG90 限速（12/8）**：每秒最多轉 120°（`SYNC_SERVO_DEG_PER_S`；一格 20° 約 0.17 秒、刻度 0→9 約 1.5 秒），`LEVER` 只改目標，指針平順追過去。VR 拉桿被快速來回拉時指針不會跟著甩（12/4 甩動的瞬間電流讓樹莓派斷電重開）。改 0＝不限速（舊的行為）。
 - SG90 轉到位置 1 秒後（`SYNC_SERVO_HOLD_MS`）停送脈波，要轉時再送：不會一直嗡嗡叫（脈波超過它的轉動範圍、頂到底時最明顯）、不吃電源軌的電流（TM1637、點矩陣也在電源軌上），收 Serial 時也不會跟著抖。指針靠齒輪的摩擦停在原位。要一直送就把 `SYNC_SERVO_HOLD_MS` 改 0。
 - 對準和解除都由樹莓派判，樹莓派不送 `SOLVED,SYNC`；Arduino 照 `STAGE,DEFUSE`（或 `STATE` 帶來的階段）走。
-- `DUMP` 多三個欄位：`pot=`（旋鈕現在的值 0–100；不在 `SYNC` 也會更新，可以拿來查線）、`servo=`（SG90 現在指著的值；`-1`＝還沒寫過）、`pulse=`（1＝正在送脈波，0＝停下來 1 秒後停送）。
+- `DUMP` 多三個欄位：`pot=`（旋鈕現在的值 0–100；不在 `SYNC` 也會更新，可以拿來查線）、`servo=`（SG90 的目標，也就是最後照著轉的 `LEVER`；限速時指針會晚一點才到；`-1`＝還沒寫過）、`pulse=`（1＝正在送脈波，0＝停下來 1 秒後停送）。
 - SG90 的紅、棕線接電源軌的 5V／GND（不要接 Mega 的 5V，見 hardware/README.md），橘線接 D5。
 
 #### SG90 校正（指針對不準刻度貼紙時）
@@ -149,7 +150,7 @@ STAGE,DEFUSE                → LCD 第 1 行 PULL ONE WIRE
 
 樹莓派 `features.finale: true` 時，拔對線後進 `UNLOCK`（VR 拉桿解鎖）→ VR 拉下拉桿 → `FINAL`。Arduino 這邊：
 
-- **鑰匙盒門鎖**（MG90S，D4）：平常鎖住；進 `FINAL` 時解鎖並響一聲（`UNLOCK` 時也響一聲），玩家自己掀門拿出鑰匙。回到 `IDLE`（RESET）或收到 `GAME_START` 時上鎖，**上鎖前門要先關好**（Unity 在 RESET／START 前會提示操作者把鑰匙轉回 OFF、放回鑰匙盒）。`OVER` 時保持原樣。轉到位置 0.8 秒後停送脈波（`KEYBOX_SERVO_HOLD_MS`），門沒關好時不會一直頂著。
+- **鑰匙盒門鎖**（MG90S，D4）：平常鎖住；進 `FINAL` 時解鎖並響一聲（`UNLOCK` 時也響一聲），玩家自己掀門拿出鑰匙。回到 `IDLE`（RESET）或收到 `GAME_START` 時上鎖，**上鎖前門要先關好**（Unity 在 RESET／START 前會提示操作者把鑰匙轉回 OFF、放回鑰匙盒）。`OVER` 時保持原樣。限速每秒 90°（`KEYBOX_SERVO_DEG_PER_S`，90° 約 1 秒）慢慢轉、起動電流小；開機等 0.6 秒（`KEYBOX_BOOT_DELAY_MS`）才轉，不和同步鎖 SG90 同時起動。轉到位置 0.8 秒後停送脈波（`KEYBOX_SERVO_HOLD_MS`），門沒關好時不會一直頂著。
 - **拆彈鑰匙開關**（主面板，D35，保持型）：只認 `FINAL` 中從 OFF 轉到 ON 的那一下 → `SOLVED,<seq>,FINAL`（送一次就鎖住）。進 `FINAL` 時已經在 ON 要先轉回 OFF；`FINAL` 以外轉鑰匙一律忽略。ON＝接通＝LOW，接點剛好相反時 `config.h` 的 `FINAL_KEY_INVERT` 改 1。
 
 ```
@@ -162,7 +163,12 @@ STAGE,IDLE                  → 門鎖上鎖
 ```
 
 - `DUMP` 多兩個欄位：`key=`（1＝ON、0＝OFF）、`keybox=`（`L` 鎖住、`U` 解鎖；後面的 `+` 表示正在送脈波，`-` 表示已經停送）。
-- **門鎖角度**：鑰匙盒還沒印，先抓鎖住 90°、解鎖 0°（`config.h` 的 `KEYBOX_LOCKED_DEG`／`KEYBOX_UNLOCKED_DEG`）。裝好後用 `STAGE,FINAL`／`STAGE,IDLE` 來回切換看門閂的位置，改這兩個數字重燒。鎖住的角度不要剛好頂到門，留一點空隙。
+- **門鎖角度**（硬體 12/8 定：鎖住＝舵臂朝左伸進門勾、解鎖＝轉 90° 朝後）：`config.h` 的 `KEYBOX_LOCKED_DEG` 90、`KEYBOX_UNLOCKED_DEG` 0。裝法：
+  1. 舵臂先不要裝，MG90S 接好、開機：0.6 秒後轉到鎖住的角度（90°）。
+  2. 這時把舵臂朝左裝上（伸進門勾的方向）。
+  3. 送 `STAGE,FINAL`：舵臂應該轉 90° 朝後（約 1 秒）。轉成朝前的話把 `KEYBOX_UNLOCKED_DEG` 改 180 重燒。
+  4. 送 `STAGE,IDLE`：轉回朝左、伸進門勾。舵臂頂到門勾、嗡嗡叫就把 `KEYBOX_LOCKED_DEG` 往解鎖那邊調 5–10°，留一點空隙。
+  5. 等 `DUMP` 顯示 `keybox=L-`（已經停送脈波）再用手拉門：拉不開才算數（停送後是靠齒輪擋住）。拉得開、舵臂被扳回去的話把 `KEYBOX_SERVO_HOLD_MS` 改 0（一直送脈波，代價是可能輕微嗡嗡叫）。
 
 ### 蜂鳴器音效（⑧ 調整）
 
@@ -248,7 +254,7 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
 | `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB LED：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
 | `finale.h/.cpp` | ⑧ 結尾：鑰匙盒門鎖（`FINAL` 解鎖、`IDLE`／`GAME_START` 上鎖）、拆彈鑰匙只認 `FINAL` 中 OFF→ON → `SOLVED,FINAL`（`ENABLE_FINALE`） |
-| `quiet_servo.h/.cpp` | 伺服馬達共用：先寫位置再 attach、轉到位置後停送脈波（同步鎖 SG90、鑰匙盒門鎖 MG90S） |
+| `quiet_servo.h/.cpp` | 伺服馬達共用：限速追目標、先寫位置再 attach、轉到位置後停送脈波、開機錯開（同步鎖 SG90、鑰匙盒門鎖 MG90S） |
 | `wires.h/.cpp` | ⑥ 拔線：`DEFUSE` 時第一條被拔掉的線判 `SOLVED`／`FAIL,WIRES`，之後鎖住；`EXPLORE` 時沒插好的線給 LCD 提示（`ENABLE_WIRES`） |
 | `sync_lock.h/.cpp` | ④ 同步鎖：旋鈕 → `POT`（只在 `SYNC`、變化超過 2 才送）、`LEVER` → SG90 指針（`ENABLE_SYNC`） |
 | `matrix.h/.cpp` | ③ 點矩陣（MAX7219）：只寫有變的列，走慢的輸出；④ 每 1 秒重送設定、重畫整片（斷電後自動恢復）（`ENABLE_MATRIX`） |

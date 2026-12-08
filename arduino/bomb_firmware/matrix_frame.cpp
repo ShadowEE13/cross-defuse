@@ -10,6 +10,12 @@ bool matrixCellLit(char cell, uint32_t now) {
   return false;   // '.' 和其他
 }
 
+uint8_t matrixClueModule(char cell) {
+  if (cell == '1') return BIT_BUTTON;
+  if (cell == '2') return BIT_MORSE;
+  return 0;
+}
+
 static void setPixel(uint8_t rows[8], uint8_t x, uint8_t y) {
   if (x < 8 && y < 8) rows[y] |= (uint8_t)(0x80 >> x);
 }
@@ -20,7 +26,9 @@ void matrixFrame(const GameState &g, uint32_t now, uint8_t rows[8]) {
 
   for (uint8_t y = 0; y < g.mapH; ++y) {
     for (uint8_t x = 0; x < g.mapW; ++x) {
-      if (matrixCellLit(g.cellAt(x, y), now)) setPixel(rows, x, y);
+      char c = g.cellAt(x, y);
+      if (g.solvedMask & matrixClueModule(c)) continue;   // 模組解開了：線索格不亮
+      if (matrixCellLit(c, now)) setPixel(rows, x, y);
     }
   }
   if (g.posX >= 0 && g.posY >= 0 && g.posX < g.mapW && g.posY < g.mapH) {

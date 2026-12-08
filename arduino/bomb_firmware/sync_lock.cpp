@@ -14,11 +14,11 @@ static QuietServo servo_;
 static bool inSync_ = false;      // 上一輪是不是 SYNC：用來抓「剛進 SYNC」
 static int16_t reported_ = -1;    // 上次送出去的 POT
 static uint32_t sentAt_ = 0;      // 上次送 POT 的時間
-static int8_t servoValue_ = -1;
+static int8_t servoValue_ = -1;   // SG90 的目標（0–100，最後收到的 LEVER），沒變就不寫
 static bool leverSeen_ = false;   // 這次 SYNC 收過 LEVER（還沒收過就不知道拉桿在哪，不算對準）
 static bool aligned_ = false;     // 上一輪兩邊都對準
 static uint8_t alignStep_ = 0;    // 對準後第幾聲（音高漸升）
-static uint32_t alignNext_ = 0;   // 下一聲的時間   // SG90 現在指著的值（0–100），沒變就不寫
+static uint32_t alignNext_ = 0;   // 下一聲的時間
 
 static const uint16_t US_LO = SYNC_SERVO_US_0 < SYNC_SERVO_US_9 ? SYNC_SERVO_US_0 : SYNC_SERVO_US_9;
 static const uint16_t US_HI = SYNC_SERVO_US_0 < SYNC_SERVO_US_9 ? SYNC_SERVO_US_9 : SYNC_SERVO_US_0;
@@ -35,7 +35,7 @@ static uint16_t valueToUs(uint8_t v) {
 static void servoTo(uint8_t v, uint32_t now) {
   if ((int8_t)v == servoValue_) return;
   servoValue_ = (int8_t)v;
-  servo_.writeUs(valueToUs(v), now);   // 先寫位置再 attach、停下 SYNC_SERVO_HOLD_MS 後停送脈波（quiet_servo.h）
+  servo_.writeUs(valueToUs(v), now);   // 照 SYNC_SERVO_DEG_PER_S 追過去、停下 SYNC_SERVO_HOLD_MS 後停送脈波（quiet_servo.h）
 }
 
 uint8_t syncPotValue() {
@@ -77,7 +77,7 @@ static void sendPotNow(uint32_t now) {
 
 void syncBegin() {
   knob_.begin(PIN_SYNC_POT);
-  servo_.begin(PIN_SERVO, US_LO, US_HI, SYNC_SERVO_HOLD_MS);
+  servo_.begin(PIN_SERVO, US_LO, US_HI, SYNC_SERVO_HOLD_MS, servoDegPerSToUs(SYNC_SERVO_DEG_PER_S));
   servoValue_ = -1;
   servoTo(0, millis());   // 開機：刻度 0
   inSync_ = false;

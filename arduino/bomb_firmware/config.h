@@ -78,12 +78,20 @@
 #define BIG_BUTTON_NC      1    // 大按鈕是常閉接點（TEND T2BMRR-2B）：放著＝LOW、按下＝HIGH，讀值反過來。換常開按鈕或 Wokwi 時改 0
 #endif
 #define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
-// ⑧ 鑰匙盒門鎖（MG90S）：鎖住／解鎖的角度。鑰匙盒還沒印，先抓相差約 90°，裝好後實測調整（arduino/README「結尾單獨測」）
+// ⑧ 鑰匙盒門鎖（MG90S）：鎖住＝舵臂朝左伸進門勾、解鎖＝轉 90° 朝後（硬體 12/8 定）。
+// 裝法：開機會先轉到鎖住的角度，這時把舵臂朝左裝上；解鎖轉錯方向（朝前）就把 KEYBOX_UNLOCKED_DEG 改 180
+// （arduino/README「結尾單獨測」）
 #ifndef KEYBOX_LOCKED_DEG
 #define KEYBOX_LOCKED_DEG   90
 #endif
 #ifndef KEYBOX_UNLOCKED_DEG
 #define KEYBOX_UNLOCKED_DEG 0
+#endif
+#ifndef KEYBOX_SERVO_DEG_PER_S
+#define KEYBOX_SERVO_DEG_PER_S 90 // 門鎖每秒最多轉幾度（90° 約 1 秒）：慢慢轉、起動電流小；0＝不限速
+#endif
+#ifndef KEYBOX_BOOT_DELAY_MS
+#define KEYBOX_BOOT_DELAY_MS 600  // 開機後等多久門鎖才第一次轉：和同步鎖 SG90 錯開，不要兩顆一起起動
 #endif
 #ifndef KEYBOX_SERVO_HOLD_MS
 #define KEYBOX_SERVO_HOLD_MS 800  // 轉到位置後再送多久的脈波就停：門沒關好時不會一直頂著、不嗡嗡叫；0＝一直送
@@ -141,6 +149,9 @@
 #ifndef SYNC_SERVO_HOLD_MS
 #define SYNC_SERVO_HOLD_MS 1000 // SG90 轉到位置後再送多久的脈波就停（停了指針靠齒輪摩擦停在原位、不嗡嗡叫）；0＝一直送
 #endif
+#ifndef SYNC_SERVO_DEG_PER_S
+#define SYNC_SERVO_DEG_PER_S 120  // SG90 每秒最多轉幾度（一格 20° 約 0.17 秒、0→9 約 1.5 秒）：拉桿快速來回拉時指針平順追過去，
+#endif                            // 不跟著甩（12/4 甩動讓樹莓派斷電重開）。SG90 空載約 600°/s；0＝不限速
 #ifndef TM1637_BIT_DELAY_US
 #define TM1637_BIT_DELAY_US 10  // TM1637 library 每送一個位元的每一步要等幾 µs（library 預設 100）。
                                 // 100 時寫一位數要約 12 ms，會讓 loop() 卡太久而漏收 Serial；20 時約 3 ms、10 時約 1.7 ms（⑦ 改 10）。
