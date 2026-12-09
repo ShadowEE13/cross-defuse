@@ -18,15 +18,15 @@ serial:
     line_gap_ms: 5         # 連續送好幾行時，每行之間至少隔幾 ms（Arduino 硬體接收緩衝只有 64 bytes）
     probe_interval_sec: 2.0  # 握手後每幾秒送一次 HELLO 探測 Arduino 有沒有卡在開機程式（PROTOCOL v0.5 4.1）；0＝不探測
     probe_timeout_sec: 5.0   # 幾秒沒收到 ACK,HELLO 就當作卡住：停送、重新開埠、補送整局。要大於間隔的 2 倍
-  max78000:                # 選做：語音控制平台
+  max78000:                # 語音控制平台：12/8 砍掉、未實作，保持 false
     enabled: false
-    port: /dev/serial/by-id/TODO
+    port: /dev/serial/by-id/...
     baudrate: 115200
 
 features:
   morse: false             # 摩斯碼：12/8 砍掉，Arduino 沒有這個模組，一定要 false（MODULES 送 13）；
                            # 開了會送 MODULES,15，永遠等不到 SOLVED,MORSE、進不了 SYNC。PROTOCOL 第 3 節
-  platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）或 voice（MAX78000 語音，KW，選做）
+  platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）。voice（MAX78000 語音 KW）未實作，不要改
   finale: true             # 結尾（拔對線 → UNLOCK：VR 拉下出口拉桿 → FINAL：鑰匙盒解鎖、轉拆彈鑰匙）。demo 設定。
                            # false：拔對線直接 GAME_OVER,WIN,DEFUSED（沒寫這項時也是 false）；PROTOCOL 第 3 節
 
