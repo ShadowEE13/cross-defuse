@@ -3,8 +3,11 @@ using UnityEngine;
 // 在電腦畫面顯示倒數連線狀態和 Start／Reset 按鈕。
 // RequireComponent 讓 Unity 確保同一個物件上有負責收送指令的 ServerCountdown。
 [RequireComponent(typeof(ServerCountdown))]
-public sealed class DesktopRoundControls : MonoBehaviour
+public sealed partial class DesktopRoundControls : MonoBehaviour
 {
+    private const string PhysicalResetInstructions =
+        "Reconnect any removed wires. If the key box opened, turn the key OFF, put it back and close the door.";
+
     // enum 定義有限的選項。None 表示沒有動作，Start 表示開局，Reset 表示重設。
     private enum RoundAction
     {
@@ -24,6 +27,8 @@ public sealed class DesktopRoundControls : MonoBehaviour
     {
         // Awake 是 Unity 初始化時呼叫的方法。GetComponent 從同一個物件取得指定型別的元件。
         server = GetComponent<ServerCountdown>();
+        if (Application.platform == RuntimePlatform.Android)
+            CreateQuestPanel();
     }
 
     // 元件停用時清掉待確認的動作，下次啟用會從一般按鈕畫面開始。
@@ -35,6 +40,9 @@ public sealed class DesktopRoundControls : MonoBehaviour
     // Unity 會呼叫 OnGUI 繪製這個介面和處理按鈕輸入，同一幀可能因不同 GUI 事件呼叫多次。
     private void OnGUI()
     {
+        if (Application.platform == RuntimePlatform.Android)
+            return;
+
         // margin 是畫面邊距，單位為像素。const 表示數值固定。
         const float margin = 16f;
         // width 存放面板寬度。Mathf.Min 取兩個值中較小的，最多 340 像素，窄視窗則保留左右邊距。
@@ -144,7 +152,7 @@ public sealed class DesktopRoundControls : MonoBehaviour
     private void DrawConfirmation()
     {
         GUILayout.Label(
-            "Reconnect any removed wires. If the key box opened, turn the key OFF, put it back and close the door.",
+            PhysicalResetInstructions,
             wrappedLabel);
 
         // canConfirm 存放確認按鈕能不能按。根據原本按的是 Start 或 Reset，重新查看對應的可用條件。
@@ -152,11 +160,17 @@ public sealed class DesktopRoundControls : MonoBehaviour
         GUILayout.BeginHorizontal();
         // && 會先檢查有沒有按下 Confirm，按下才呼叫 Send。true 表示玩家確認已復位。
         // 指令成功排入傳送才清掉確認畫面。按 Cancel 則直接清掉待確認動作。
-        if (DrawButton("Confirm", canConfirm) && Send(pendingConfirmation, true))
-            pendingConfirmation = RoundAction.None;
+        if (DrawButton("Confirm", canConfirm))
+            ConfirmRequest();
         if (DrawButton("Cancel", true))
             pendingConfirmation = RoundAction.None;
         GUILayout.EndHorizontal();
+    }
+
+    private void ConfirmRequest()
+    {
+        if (pendingConfirmation != RoundAction.None && Send(pendingConfirmation, true))
+            pendingConfirmation = RoundAction.None;
     }
 
     // action 存放玩家剛點的動作。需要復位確認時先記住它，等 Confirm 再送。

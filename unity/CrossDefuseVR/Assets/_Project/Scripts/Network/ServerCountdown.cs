@@ -39,6 +39,8 @@ public sealed class ServerCountdown : MonoBehaviour
     // 在 Inspector 填入樹莓派的 IPv4。127.0.0.1 供同一台電腦上的伺服器測試。
     // [SerializeField] 讓 Unity 儲存這個 private 欄位，並在 Inspector 裡顯示它。
     [SerializeField] private string serverAddress = "127.0.0.1";
+    // Android APK 直接走 Wi-Fi，使用聯測熱點上的樹莓派位址。
+    [SerializeField] private string questServerAddress = "172.20.10.14";
     // 存放場景中平台的 Transform 參考，可透過它讀取和修改平台位置。
     [SerializeField] private Transform movingPlatform;
     // Moving Platform 上的載人元件。沒有掛載時沿用原本的桌面平台移動。
@@ -146,7 +148,8 @@ public sealed class ServerCountdown : MonoBehaviour
 
         // TryParse 回傳是否轉換成功，out 把轉換後的 IP 存到 address。
         // 前面的 ! 反轉結果。解析失敗時，|| 會直接成立，右側就不會讀取 address.AddressFamily。
-        if (!IPAddress.TryParse(serverAddress, out IPAddress address) ||
+        string configuredAddress = Application.platform == RuntimePlatform.Android ? questServerAddress : serverAddress;
+        if (!IPAddress.TryParse(configuredAddress, out IPAddress address) ||
             address.AddressFamily != AddressFamily.InterNetwork)
         {
             Debug.LogError("Server Countdown needs an IPv4 address.", this);

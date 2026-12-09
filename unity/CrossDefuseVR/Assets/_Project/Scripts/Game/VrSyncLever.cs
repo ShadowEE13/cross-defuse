@@ -23,6 +23,8 @@ public sealed class VrSyncLever : MonoBehaviour
     [SerializeField] private Transform platform;
     // LeverHandle 上的 XR Simple Interactable，提供目前選取把手的控制器。
     [SerializeField] private XRSimpleInteractable handle;
+    // 固定底座是 SyncLock 的子物件，和 LeverPivot 同層，會跟著鎖移動。
+    [SerializeField] private GameObject leverBase;
 
     // LeverPivot 是把手的父物件。旋轉支點會帶著把手一起轉。
     private Transform leverPivot;
@@ -50,6 +52,9 @@ public sealed class VrSyncLever : MonoBehaviour
 
         leverPivot = handle.transform.parent;
         leverPivot.gameObject.SetActive(false);
+        if (leverBase != null)
+            leverBase.SetActive(false);
+
         handleRenderer = handle.GetComponent<Renderer>();
         handleColor = new MaterialPropertyBlock();
 
@@ -63,10 +68,12 @@ public sealed class VrSyncLever : MonoBehaviour
         bool syncing = stage == "SYNC";
         // UNLOCK、FINAL 時當出口拉桿。FINAL 代表伺服器已收到拉下，畫成拉到底。
         bool exitLever = stage == "UNLOCK" || stage == "FINAL";
-        // 同步、拔線和結尾階段才顯示把手。只有同步或 UNLOCK 階段連線正常時，控制器才能選取它。
+        // 底座和把手在同步、拔線和結尾階段一起顯示。只有 SYNC 或 UNLOCK 可以操作把手。
         bool visible = syncing || stage == "DEFUSE" || exitLever;
         if (leverPivot.gameObject.activeSelf != visible)
             leverPivot.gameObject.SetActive(visible);
+        if (leverBase != null && leverBase.activeSelf != visible)
+            leverBase.SetActive(visible);
         if (!visible)
             return;
 
