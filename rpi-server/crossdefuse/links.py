@@ -352,7 +352,7 @@ class SerialLink:
                 # 握手後的 ACK,HELLO 是探測的回覆：只記時間，不交給 game.py
                 last_ack = time.monotonic()
         # Arduino 在遊戲中重開機時序列埠不會斷，這裡察覺不到；正常重開時 Arduino 會主動送
-        # HELLO（PROTOCOL v0.3），照一般訊息交給 game.py 補送整局。重開後卡在開機程式、
+        # HELLO（PROTOCOL 4.1），照一般訊息交給 game.py 補送整局。重開後卡在開機程式、
         # 送不出 HELLO 時，靠上面的探測逾時重新開埠（v0.5）。
 
     def _set_ready(self) -> None:

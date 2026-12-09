@@ -14,7 +14,7 @@
     start／reset    DEBUG,START（開局）／DEBUG,RESET（回 IDLE）；伺服器要加 --debug
                     （正式的 START／RESET 只有 Unity 能送，PROTOCOL 4.8）
     fail <名稱>     FAIL,<自動編號>,<名稱>，例如 fail BUTTON（失誤 +1）
-    solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved MORSE
+    solved <名稱>   SOLVED,<自動編號>,<名稱>，例如 solved BUTTON（按鈕解開）
     pot <0–100>     POT,<值>（同步鎖旋鈕），例如 pot 33
     aim             旋鈕對準這局的旋鈕目標（從收到的 CFG,SYNC 算）
     stuck           假裝 Mega 卡在開機程式：之後收到的都不理（不回 ACK,HELLO、不印），

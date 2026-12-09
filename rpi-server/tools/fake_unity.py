@@ -1,7 +1,7 @@
 """假 Unity：沒開 Unity 時，用鍵盤假裝 PC 端。只用 Python 標準函式庫。
 
     python tools/fake_unity.py                    # 伺服器在同一台電腦
-    python tools/fake_unity.py --host 192.168.x.x # 伺服器在樹莓派上
+    python tools/fake_unity.py --host 172.20.10.14 # 伺服器在樹莓派上（熱點上的固定 IP）
 
 - 一啟動就送 HELLO，收到的每一行都會印出來（STATE 只在內容改變時印，加 --show-state 全印）
 - 收到 MAP 之後，每次收到 POS 就畫出地圖（@＝平台、T＝尖刺球、1／2＝線索、E＝出口）
