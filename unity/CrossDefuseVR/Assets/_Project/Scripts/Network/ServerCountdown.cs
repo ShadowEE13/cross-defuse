@@ -25,6 +25,9 @@ public sealed class ServerCountdown : MonoBehaviour
     private const float CommandRetryInterval = 0.2f;
     private const float LeverRefreshInterval = 0.2f;
     private const int MaxCommandAttempts = 4; // 首次送出加上最多三次重送。
+    // 出口拉桿拉到 90% 以上就算拉下。四次都沒收到 ACK 時，隔 1 秒換新序號再送。
+    private const int UnlockPullThreshold = 90;
+    private const float UnlockRetryInterval = 1f;
     // STATE 的 solved_mask 用各個位元記錄解題結果。從 0 開始算的第 2 個位元（值為 4）代表同步鎖。
     // 1 << 2 把二進位的 0001 左移兩格，得到 0100，也就是十進位的 4。
     private const int SyncSolvedBit = 1 << 2;
@@ -77,6 +80,8 @@ public sealed class ServerCountdown : MonoBehaviour
     // 上次送出的拉桿值（0～100），以及下一次定期重送的時間點。
     private int lastSentLeverPosition;
     private float nextLeverAt;
+    // 最早可以再排入一筆 SOLVED,UNLOCK 的時間點，單位是秒。
+    private float nextUnlockAt;
 
     // Stage 來自 STATE。旋鈕目標是 1～8 格，POT 回傳的目前值則是 0～100。
     public string Stage => stage;
@@ -92,6 +97,11 @@ public sealed class ServerCountdown : MonoBehaviour
         ? null
         : RoundWon ? "Round won" : $"Round lost ({RoundEndReason})";
     public bool CanMoveLever => IsConnected && stage == "SYNC";
+    // 出口拉桿往玩家拉下的程度（0～100）。只在 UNLOCK 使用，不會當成 LEVER 送出。
+    public int UnlockPull { get; private set; }
+    public bool IsUnlockLeverPulled => UnlockPull >= UnlockPullThreshold;
+    // 拉下之後就固定在底部，不能再拉。
+    public bool CanPullUnlockLever => IsConnected && stage == "UNLOCK" && !IsUnlockLeverPulled;
 
     // 用最近一次有效 STATE 的時間判斷連線，因為 UDP 本身沒有持續連線的狀態。
     // 這裡的 => 是屬性 getter 的簡寫，讀取屬性時才計算右邊的結果。
@@ -125,6 +135,7 @@ public sealed class ServerCountdown : MonoBehaviour
         PotTarget = null;
         PotPosition = null;
         LeverPosition = 0;
+        UnlockPull = 0;
         RoundWon = false;
         RoundEndReason = null;
         reportedSocketErrors.Clear();
@@ -177,6 +188,8 @@ public sealed class ServerCountdown : MonoBehaviour
             Send(Hello);
         }
 
+        // 先排入拉下拉桿的事件，同一幀就能送出第一次。
+        UpdateUnlock(now);
         UpdatePendingCommand(now);
         UpdateLever(now);
     }
@@ -206,6 +219,30 @@ public sealed class ServerCountdown : MonoBehaviour
         lastSentLeverPosition = LeverPosition;
         nextLeverAt = now + LeverRefreshInterval;
         Send(Encoding.ASCII.GetBytes(FormattableString.Invariant($"LEVER,{LeverPosition}\n")));
+    }
+
+    // VR 的出口拉桿和電腦畫面的 Pull exit lever 都呼叫這裡。拉到門檻就固定在底部（100）。
+    public void SetUnlockPull(int position)
+    {
+        if (stage != "UNLOCK" || IsUnlockLeverPulled)
+            return;
+
+        UnlockPull = Mathf.Clamp(position, 0, 100);
+        if (IsUnlockLeverPulled)
+            UnlockPull = 100;
+    }
+
+    private void UpdateUnlock(float now)
+    {
+        // 拉下出口拉桿後送 SOLVED,<seq>,UNLOCK，跟 START／RESET 一樣等 ACK、每 200 ms 重送。
+        // 已有指令在等 ACK（例如剛按了 Reset）就先等它結束。四次都沒收到 ACK 時，
+        // 只要 STATE 還是 UNLOCK，隔 1 秒換新序號再送。樹莓派只在 UNLOCK 算這個事件，
+        // 進入 FINAL 之後才到的重送只會回 ACK，不會重複處理。
+        if (stage != "UNLOCK" || !IsUnlockLeverPulled || !IsConnected || IsCommandPending || now < nextUnlockAt)
+            return;
+
+        QueueReliableCommand("SOLVED", "UNLOCK");
+        nextUnlockAt = now + UnlockRetryInterval;
     }
 
     // 由介面呼叫。回傳 true 表示指令已排隊，伺服器的遊戲階段由之後收到的 STATE 更新。
@@ -247,7 +284,7 @@ public sealed class ServerCountdown : MonoBehaviour
 
     private void QueueReliableCommand(string command, string argument = null)
     {
-        // START 和 RESET 只帶序號，陷阱失誤多一段 TRAP，例如 FAIL,123,TRAP。
+        // START 和 RESET 只帶序號，事件多一段名稱，例如 FAIL,123,TRAP、SOLVED,124,UNLOCK。
         // 後置 ++ 先把目前的 nextSequence 指派給 pendingSequence，再把 nextSequence 加一。
         // $ 開頭的字串會把大括號內的值填進字串，Invariant 讓組出的封包使用固定文化設定。
         pendingSequence = nextSequence++;
@@ -462,10 +499,18 @@ public sealed class ServerCountdown : MonoBehaviour
             ClearRoundSetup();
             PotPosition = null;
             LeverPosition = 0;
+            UnlockPull = 0;
         }
 
         if (nextStage == "SYNC")
             nextLeverAt = float.NegativeInfinity;
+
+        // 進入 UNLOCK 時出口拉桿回到直立，等玩家拉下。
+        if (nextStage == "UNLOCK")
+        {
+            UnlockPull = 0;
+            nextUnlockAt = float.NegativeInfinity;
+        }
 
         stage = nextStage;
         if (hasActiveRound && mapGrid != null)
