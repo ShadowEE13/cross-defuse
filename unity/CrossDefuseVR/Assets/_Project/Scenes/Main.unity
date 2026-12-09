@@ -638,7 +638,9 @@ MonoBehaviour:
     Even (including 0): Hold for more than 1 second.
 
 
-    While holding, release when any timer digit shows:
+    While holding, ask the color of the button LIGHT.
+
+    Release when any timer digit shows its number:
 
     Red = 1   Blue = 4   Yellow = 5   White = 3'
   m_isRightToLeft: 0
