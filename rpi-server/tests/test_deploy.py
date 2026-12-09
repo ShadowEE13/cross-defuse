@@ -120,3 +120,14 @@ def test_port_in_use_says_stop_the_service():
     assert proc.returncode != 0
     assert f"開不了 UDP port {port}" in text
     assert "sudo systemctl stop cross-defuse" in text
+
+
+def test_config_example_is_the_demo_setting():
+    """助教照 README 複製範本就是 demo 設定：摩斯碼關（MODULES,13）、結尾開（A2）。"""
+    import yaml
+
+    from crossdefuse.game import GameConfig
+
+    cfg = yaml.safe_load((ROOT / "config.example.yaml").read_text(encoding="utf-8"))
+    g = GameConfig.from_config(cfg)
+    assert (g.morse, g.finale, g.enabled_mask) == (False, True, 13)
