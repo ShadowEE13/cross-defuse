@@ -494,6 +494,11 @@ public sealed class ServerCountdown : MonoBehaviour
                 platformRider.ResetRound();
         }
 
+        // 從一局（或結果畫面）回到待機時，平台和玩家回到起點。剛啟動時本來就在起點，不用移。
+        // OVER 不移，讓玩家留在原地看結果牌；從 OVER 直接再玩一局時，開局的 STATE 會把玩家放到新起點。
+        if (nextStage == "IDLE" && stage != null && platformRider != null)
+            platformRider.ReturnHome();
+
         if (nextStage == "IDLE" || nextStage == "OVER")
         {
             ClearRoundSetup();
