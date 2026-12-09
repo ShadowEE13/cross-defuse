@@ -19,13 +19,20 @@ public sealed class PlatformRider : MonoBehaviour
     private Vector3 startPosition;
     private Vector3 targetPosition;
     private float elapsed;
+    // 場景裡平台和 XR Origin 一開始的位置。回到待機（IDLE）時放回這裡，跟剛按 Play 時一樣。
+    private Vector3 homePlatformPosition;
+    private Vector3 homeOriginPosition;
+    private Quaternion homeOriginRotation;
 
     private void Awake()
     {
+        homePlatformPosition = transform.localPosition;
         if (xrOrigin != null)
         {
             riderCamera = xrOrigin.GetComponentInChildren<Camera>(true);
             gravityProvider = xrOrigin.GetComponentInChildren<GravityProvider>(true);
+            homeOriginPosition = xrOrigin.position;
+            homeOriginRotation = xrOrigin.rotation;
         }
     }
 
@@ -34,6 +41,21 @@ public sealed class PlatformRider : MonoBehaviour
         // 下次收到遊戲中的座標時，先在新起點放下平台和玩家。
         hasRoundPosition = false;
         moving = false;
+    }
+
+    public void ReturnHome()
+    {
+        // RESET 回到待機時，平台不要停在上一局最後的格子：平台和玩家都回到場景的起始位置。
+        // 待機時 TrapField 會把測試地板（Plane）顯示回來，玩家站在地板上，平台在前方。
+        ResetRound();
+        transform.localPosition = homePlatformPosition;
+        if (xrOrigin == null)
+            return;
+
+        // 轉向也還原，玩家回到起點時面向地圖（+Z）。
+        xrOrigin.SetPositionAndRotation(homeOriginPosition, homeOriginRotation);
+        if (gravityProvider != null)
+            gravityProvider.ResetFallForce();
     }
 
     public void SetTarget(Vector3 position)
