@@ -24,11 +24,11 @@ serial:
     baudrate: 115200
 
 features:
-  morse: false             # 摩斯碼。開發期間先關（MODULES 送 13），摩斯碼做好再改 true（15）；
-                           # 12/3 判斷點落後就一直關著。PROTOCOL 第 3 節
+  morse: false             # 摩斯碼：12/8 砍掉，Arduino 沒有這個模組，一定要 false（MODULES 送 13）；
+                           # 開了會送 MODULES,15，永遠等不到 SOLVED,MORSE、進不了 SYNC。PROTOCOL 第 3 節
   platform_input: buttons  # 平台的方向輸入：buttons（方向鈕，DIR）或 voice（MAX78000 語音，KW，選做）
-  finale: false            # 結尾（拔對線 → UNLOCK → FINAL → 轉鑰匙）。false：拔對線直接 GAME_OVER,WIN,DEFUSED
-                           # 開發期間先關，Arduino ⑧（開蓋、鑰匙）做好再改 true；PROTOCOL 第 3 節
+  finale: true             # 結尾（拔對線 → UNLOCK：VR 拉下出口拉桿 → FINAL：鑰匙盒解鎖、轉拆彈鑰匙）。demo 設定。
+                           # false：拔對線直接 GAME_OVER,WIN,DEFUSED（沒寫這項時也是 false）；PROTOCOL 第 3 節
 
 trap:
   cooldown_ms: 2000        # FAIL,TRAP 算一次失誤後，這段時間內再收到不算（保險；Unity 自己有約 2 秒無敵）

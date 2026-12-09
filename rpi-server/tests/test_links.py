@@ -127,6 +127,7 @@ class ProbeDevice:
     - "ok"：每個 HELLO 都回 ACK,HELLO
     - "stuck"：每次連線只回第一個 HELLO（握手），之後卡住：只吐不成行的位元組，不回 ACK
     - "noise"：握手後對 HELLO 回一整行 BOOT（不是 ACK,HELLO）
+    - "silent"：什麼都不回（開埠時又重開、卡在開機程式，連握手都沒回）
     """
 
     def __init__(self, mode: str) -> None:
@@ -165,6 +166,8 @@ class ProbeDevice:
                     self.other.append(line)
                     continue
                 self.hellos.append(time.monotonic())
+                if self.mode == "silent":
+                    continue
                 if self.mode == "ok" or acked == 0:
                     conn.sendall(b"ACK,HELLO\r\n")
                     acked += 1
@@ -177,9 +180,10 @@ class ProbeDevice:
         self.srv.close()
 
 
-def probe_link(dev: ProbeDevice, q: queue.Queue, interval=0.2, timeout=0.6) -> SerialLink:
+def probe_link(dev: ProbeDevice, q: queue.Queue, interval=0.2, timeout=0.6,
+               boot_wait=0.1) -> SerialLink:
     link = SerialLink("arduino", f"socket://127.0.0.1:{dev.port}", 115200, q,
-                      boot_wait=0.1, hello_interval=0.2, reconnect_interval=0.2,
+                      boot_wait=boot_wait, hello_interval=0.2, reconnect_interval=0.2,
                       probe_interval=interval, probe_timeout=timeout)
     link.start()
     return link
@@ -255,6 +259,58 @@ def test_no_probe_when_interval_is_zero():
         n = len(dev.hellos)
         time.sleep(1.0)
         assert len(dev.hellos) == n and link.reopens == 0 and dev.connections == 1
+    finally:
+        link.close()
+        dev.close()
+
+
+def test_nothing_sent_during_boot_wait():
+    """開埠後的 boot_wait 期間 send() 不收（Mega 還在開機程式，收到資料會卡住，4.1）；
+    第一個送出去的一定是握手的 HELLO，握手後才照常送。"""
+    dev, q = ProbeDevice("ok"), queue.Queue()
+    link = probe_link(dev, q, boot_wait=0.5)
+    try:
+        end = time.monotonic() + 2.0
+        while link._ser is None and time.monotonic() < end:  # 等序列埠開好
+            time.sleep(0.01)
+        assert link._ser is not None
+        assert link.send("LEVER,40\n") is False       # 遊戲邏輯這時要送的行直接丟掉
+        assert link.send("STRIKE,1\n") is False
+        assert wait_for(q, LinkStatus) == LinkStatus("arduino", True)
+        assert dev.other == []                          # Mega 什麼都沒收到，第一行就是 HELLO
+        assert link.send("STATE,300,0,0,IDLE,0,0\n") is True
+        end = time.monotonic() + 1.0
+        while not dev.other and time.monotonic() < end:
+            time.sleep(0.01)
+        assert dev.other == [b"STATE,300,0,0,IDLE,0,0"]
+    finally:
+        link.close()
+        dev.close()
+
+
+def test_handshake_timeout_reopens_port():
+    """開埠後連握手都沒回（Mega 又重開、卡在開機程式）：探測開著時，握手超過逾時也重新開埠。"""
+    dev, q = ProbeDevice("silent"), queue.Queue()
+    link = probe_link(dev, q)
+    try:
+        end = time.monotonic() + 2.5
+        while dev.connections < 2 and time.monotonic() < end:
+            time.sleep(0.02)
+        assert dev.connections >= 2 and link.reopens >= 1
+        assert not any(isinstance(e, LinkStatus) for e in events(q))  # 從來沒握手成功
+    finally:
+        link.close()
+        dev.close()
+
+
+def test_handshake_waits_forever_without_probe():
+    """探測關掉（MAX78000、設定成 0）時照舊：握手一直重送 HELLO，不重新開埠。"""
+    dev, q = ProbeDevice("silent"), queue.Queue()
+    link = probe_link(dev, q, interval=0.0, timeout=0.0)
+    try:
+        time.sleep(1.5)
+        assert dev.connections == 1 and link.reopens == 0
+        assert len(dev.hellos) >= 5                     # 每 0.2 秒一次
     finally:
         link.close()
         dev.close()

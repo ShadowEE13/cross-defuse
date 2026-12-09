@@ -14,9 +14,10 @@
   ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台
   ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件
   ④ 同步鎖：POT／LEVER 轉送與重送、對準維持 1.5 秒 → STAGE,DEFUSE
-  ⑤ 拔線（SOLVED／FAIL,WIRES）、結尾（features.finale：UNLOCK、FINAL）、勝利（這一版）
+  ⑤ 拔線（SOLVED／FAIL,WIRES）、結尾（features.finale：UNLOCK、FINAL）、勝利
+  v0.5 Arduino 卡住的探測在 links.py，這裡不用改
 
-協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
+協定以 protocol/PROTOCOL.md（v0.5）為準，各段註解標了對應的節。
 """
 
 from __future__ import annotations
@@ -81,7 +82,7 @@ class GameConfig:
     max_strikes: int = 3
     state_interval_ms: int = 200          # 對 PC 送 STATE 的週期
     arduino_state_interval_ms: int = 1000  # 對 Arduino 送 STATE 的週期
-    morse: bool = True                     # features.morse：12/3 砍摩斯碼時設 false
+    morse: bool = False                    # features.morse：12/8 砍摩斯碼，Arduino 沒有這個模組；沒寫也當 false
     finale: bool = False                   # features.finale：拔對線後進結尾（UNLOCK、FINAL）；false 直接贏
     trap_cooldown_ms: int = 2000           # trap.cooldown_ms：FAIL,TRAP 算失誤後多久內不再算（4.5）
     move_time_ms: int = 1000               # game.move_time_ms：平台移一格要多久，這段時間內忽略新的方向（4.5）
@@ -107,7 +108,7 @@ class GameConfig:
             max_strikes=int(g.get("max_strikes", 3)),
             state_interval_ms=int(g.get("state_interval_ms", 200)),
             arduino_state_interval_ms=int(g.get("arduino_state_interval_ms", 1000)),
-            morse=bool(f.get("morse", True)),
+            morse=bool(f.get("morse", False)),  # 漏寫時開著會送 MODULES,15，永遠進不了 SYNC
             finale=bool(f.get("finale", False)),
             trap_cooldown_ms=int(t.get("cooldown_ms", 2000)),
             move_time_ms=int(g.get("move_time_ms", 1000)),
@@ -169,7 +170,7 @@ class Game:
         # 跨局保留，RESET 也不清
         self.start_seq: int | None = None
         # 同步鎖的快取（PROTOCOL 4.6）：上次轉送給 Arduino 的 LEVER、最新的 POT。
-        # 轉送在 ④ 才做；清除的時機先照 v0.4 放好：Arduino 的 HELLO、開新局、RESET
+        # 清除的時機：Arduino 的 HELLO（或重新開埠）、開新局、RESET
         self.last_lever_sent: int | None = None
         self.latest_pot: int | None = None
         self._next_state = {PC: 0.0, ARDUINO: 0.0}

@@ -117,6 +117,8 @@ def start_server(game: dict | None = None, debug: bool = False, seed: int | None
         "serial": {"arduino": {"port": f"socket://127.0.0.1:{ard.port}", "boot_wait_sec": 0.1,
                                **(arduino or {})}},
         "game": game or {},
+        # 整合測試沿用五個模組都開的開局資料（摩斯碼開）；demo 設定（關，也是程式預設）在 test_game 測
+        "features": {"morse": True},
     }
     srv = Server(cfg, None, debug=debug, seed=seed)
     th = threading.Thread(target=srv.run, daemon=True)
