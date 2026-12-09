@@ -31,6 +31,12 @@ public sealed class VrSyncLever : MonoBehaviour
     private MaterialPropertyBlock handleColor;
     // 目前套在把手上的顏色：0 材質原色、1 橘色、2 綠色。只在改變時才重新設定。
     private int appliedTint;
+    // 出口拉桿從抓住那一刻開始算：記下是哪個控制器抓的、當時手的角度和拉桿已經拉了多少，
+    // 之後只加上手轉過的角度。用射線從遠處抓時，控制器本來就在拉桿前下方，
+    // 如果直接用手的角度，會一抓就算拉到底。
+    private object exitGrabber;
+    private float exitGrabAngle;
+    private float exitGrabPull;
 
     private void Awake()
     {
@@ -69,16 +75,22 @@ public sealed class VrSyncLever : MonoBehaviour
         if (handle.enabled != canMove)
             handle.enabled = canMove;
 
-        if (canMove && handle.interactorsSelecting.Count > 0)
+        bool selected = canMove && handle.interactorsSelecting.Count > 0;
+        if (selected)
         {
+            var interactor = handle.interactorsSelecting[0];
             // attachPoint 是目前選取把手的控制器提供的世界座標。
-            Transform attachPoint = handle.interactorsSelecting[0].GetAttachTransform(handle);
+            Transform attachPoint = interactor.GetAttachTransform(handle);
             Vector3 direction = transform.InverseTransformPoint(attachPoint.position) - leverPivot.localPosition;
             if (syncing)
                 ReadSyncLever(direction);
             else
-                ReadExitLever(direction);
+                ReadExitLever(interactor, direction);
         }
+
+        // 放開、拉下後不能再抓、或不是出口拉桿時，下一次抓住要重新記起點。
+        if (!selected || syncing)
+            exitGrabber = null;
 
         if (exitLever)
         {
@@ -111,15 +123,25 @@ public sealed class VrSyncLever : MonoBehaviour
         }
     }
 
-    private void ReadExitLever(Vector3 direction)
+    private void ReadExitLever(object interactor, Vector3 direction)
     {
-        // 只讀取側面的前後（Z）和上下（Y）。手往玩家（-Z）拉、往下壓，角度就變大。
-        if (direction.y * direction.y + direction.z * direction.z > 0.0001f)
+        // 只讀取側面的前後（Z）和上下（Y）。手往玩家（-Z）拉、往下壓，角度就變大。手靠近支點時不動。
+        if (direction.y * direction.y + direction.z * direction.z <= 0.0001f)
+            return;
+
+        float angle = Mathf.Atan2(-direction.z, direction.y) * Mathf.Rad2Deg;
+        if (!ReferenceEquals(interactor, exitGrabber))
         {
-            float angle = Mathf.Atan2(-direction.z, direction.y) * Mathf.Rad2Deg;
-            float travel = Mathf.InverseLerp(0f, PullAngle, angle);
-            server.SetUnlockPull(Mathf.RoundToInt(travel * 100f));
+            // 剛抓住（或換了另一隻手）：只記下起點，這一幀拉桿不動。
+            exitGrabber = interactor;
+            exitGrabAngle = angle;
+            exitGrabPull = server.UnlockPull / 100f;
+            return;
         }
+
+        // DeltaAngle 取兩個角度之間最短的差，手繞過支點正下方時不會跳 360°。
+        float travel = exitGrabPull + Mathf.DeltaAngle(exitGrabAngle, angle) / PullAngle;
+        server.SetUnlockPull(Mathf.RoundToInt(Mathf.Clamp01(travel) * 100f));
     }
 
     private void SetTint(int tint)
