@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================
-// 實體輸入：按鈕防彈跳、旋鈕平滑與分檔。
+// 實體輸入：按鈕防彈跳、旋鈕平滑。
 // 全部非阻塞：每輪 loop 呼叫 update(now)，再讀狀態。
 // ============================================================
 #include <Arduino.h>
@@ -45,9 +45,6 @@ class Knob {
   bool changedBy(uint8_t delta);
   void markReported() { reported_ = percent(); }
 
-  // 分成 n 檔（摩斯旋鈕 8 檔），帶遲滯：要超過檔位邊界 hysteresis（0–1023 單位）才換檔，避免在兩檔之間跳
-  uint8_t step(uint8_t n, uint16_t hysteresis = 12);
-
   // 測試用
   void feedRaw(uint16_t raw);
 
@@ -56,5 +53,4 @@ class Knob {
   uint32_t acc_ = 0;        // 平滑值 × 2^KNOB_SMOOTH_SHIFT
   bool primed_ = false;
   int16_t reported_ = -100;
-  int16_t step_ = -1;
 };

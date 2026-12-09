@@ -66,21 +66,3 @@ bool Knob::changedBy(uint8_t delta) {
   if (d < 0) d = -d;
   return d > delta;
 }
-
-uint8_t Knob::step(uint8_t n, uint16_t hysteresis) {
-  if (n < 2) return 0;
-  uint16_t r = raw();
-  // 檔寬：把 0–1023 分成 n 段
-  const uint32_t width = 1024UL / n;
-  int16_t s = (int16_t)(r / width);
-  if (s >= n) s = n - 1;
-  if (step_ < 0) {
-    step_ = s;
-  } else if (s != step_) {
-    // 要越過目前檔位的邊界 hysteresis 以上才換檔
-    uint32_t lo = (uint32_t)step_ * width;
-    uint32_t hi = lo + width;
-    if ((r + hysteresis < lo) || (r >= hi + hysteresis)) step_ = s;
-  }
-  return (uint8_t)step_;
-}

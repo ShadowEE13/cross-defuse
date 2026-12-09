@@ -102,7 +102,7 @@ void countdownUpdate(uint32_t now) {
   } else if (G.events & EV_STRIKE_ALERT) {
     soundPlay(Sound::STRIKE, now, G.strikes);   // 第 2 次起更急
   } else if ((G.events & EV_STAGE) && G.stage == Stage::IDLE) {
-    soundStop();   // RESET 回到開局前：爆炸音效之類的不要繼續響（PROTOCOL v0.4 4.8）
+    soundStop();   // RESET 回到開局前：爆炸音效之類的不要繼續響（PROTOCOL 4.8）
   } else if (G.events & EV_GAME_START) {
     soundPlay(Sound::START, now);                // 開局：三短一長
   } else if (G.events & EV_STAGE) {

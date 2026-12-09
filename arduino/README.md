@@ -4,33 +4,40 @@
 
 Arduino IDE 規定草稿碼的資料夾名稱必須和 `.ino` 檔名相同，所以主程式是 `bomb_firmware/bomb_firmware.ino`，請不要改名。
 
+## 現況（繳交版）
+
+- 做好的模組：倒數＋LCD＋失誤燈＋蜂鳴器、方向鈕＋點矩陣、按鈕、同步鎖（旋鈕＋SG90 指針）、拔線、結尾（鑰匙盒門鎖＋拆彈鑰匙開關），全部接在一塊 Mega 2560 上。各模組在哪個 PR 做的見最後「開發順序」。
+- **摩斯碼沒有實作**（12/8 決定砍掉）：沒有摩斯碼的程式、也沒有 `ENABLE_MORSE` 開關。樹莓派 demo 設定是 `features.morse: false`（送 `MODULES,13`），不會送 `CFG,MORSE`；韌體收到 `CFG,MORSE` 照協定解析、存起來，沒有模組使用。`pins.h` 裡 D12、D31、A0 是當初留給摩斯 LED、送出鈕、旋鈕的腳，現在不用。
+- **`config.h` 的預設值就是 demo 設定**，燒錄前不用改：Mega 上所有模組都開、大按鈕常閉（`BIG_BUTTON_NC 1`）、RGB 共陽（`RGB_COMMON_ANODE 1`）、點矩陣方向 `MATRIX_ROTATION 1`、蜂鳴器最響頻率 2800 Hz、SG90 限速每秒 120°、門鎖限速每秒 90°、門鎖角度鎖住 90°／解鎖 0°。
+- 測試：電腦上的主機測試 Mega 730 項、Uno 623 項全過（`bash arduino/tests/run.sh`）；實機壓力測試 `loop()` 最慢一輪 3188 µs（11/29 全部模組接上）、3372 µs（12/4 加音效後），都在 5000 以下、沒有掉字。
+
 ## 環境
 
 | 項目 | 版本 |
 |---|---|
 | 開發板 | Arduino Mega 2560（向實驗室借，11/20 起所有測試都在 Mega 上做）；Uno 的腳位留在 `pins.h`，還能用來單獨測模組 |
 | Arduino IDE | 2.3.10 |
-| Board package | Arduino AVR Boards（TODO：填版本，Boards Manager 裡看） |
+| Board package | Arduino AVR Boards 1.8.8 |
 
 ## 需要的 Library
 
-用 Library Manager 安裝，**作者要對**（同名的 library 很多）。版本裝好後填進來。
+用 Library Manager 安裝，**作者要對**（同名的 library 很多）。版本是實際燒錄用的版本。
 
 | Library | 作者 | 版本 | 用途 | 哪一步開始用 |
 |---|---|---|---|---|
 | TM1637 | Avishay Orpaz | 1.2.0（要 1.2.0 以上：建構子才能傳 bit delay） | 七段顯示器倒數（`TM1637Display`） | ② 倒數 |
 | LiquidCrystal I2C | Frank de Brabander | 1.1.2 | 16×2 LCD | ② 倒數 |
 | LedControl | Eberhard Fahle | 1.0.6 | 8×8 點矩陣（MAX7219） | ③ 點矩陣 |
-| Servo | Arduino（內建） | — | SG90 同步鎖指針 | ④ 同步鎖 |
+| Servo | Arduino（IDE 內建） | — | SG90 同步鎖指針、MG90S 鑰匙盒門鎖 | ④ 同步鎖 |
 
 ## 燒錄
 
 1. 用 USB 把 Arduino 接到電腦
 2. Arduino IDE 開啟 `bomb_firmware/bomb_firmware.ino`
-3. 在 `config.h` 打開這次要測的模組（`ENABLE_XXX` 改成 `1`）。目前預設打開倒數（`ENABLE_COUNTDOWN`）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕模組（`ENABLE_BUTTON`，只在 Mega 預設打開）、同步鎖（`ENABLE_SYNC`）、拔線（`ENABLE_WIRES`，只在 Mega 預設打開）和結尾（`ENABLE_FINALE`，只在 Mega 預設打開；樹莓派 `features.finale: true` 時才會用到）；倒數、LCD、點矩陣要先裝好上表的 library（同步鎖用的 Servo 是 IDE 內建的，不用裝）。零件還沒接也可以照樣燒：程式照常跑，只是沒有東西顯示（倒數模組也管蜂鳴器，不要關）
+3. 先裝好上表的 library（Servo 是 IDE 內建的，不用裝）。`config.h` 不用改：預設就是 demo 設定，Mega 上倒數（`ENABLE_COUNTDOWN`，也管蜂鳴器）、LCD（`ENABLE_LCD`）、失誤燈（`ENABLE_STRIKE_LEDS`）、方向鈕（`ENABLE_DPAD`）、點矩陣（`ENABLE_MATRIX`）、按鈕（`ENABLE_BUTTON`）、同步鎖（`ENABLE_SYNC`）、拔線（`ENABLE_WIRES`）、結尾（`ENABLE_FINALE`）全部打開。只想測其中幾個模組時把其他的 `ENABLE_XXX` 改成 `0`；零件還沒接也可以照樣燒，程式照常跑，只是沒有東西顯示
 4. Tools → Board 選 **Arduino Mega or Mega 2560**（Uno 階段選 Arduino Uno），Port 選對應的序列埠
 5. Upload
-6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：`python server.py --arduino COM5`）
+6. 燒錄完成後，把 USB 線改接到樹莓派（或在電腦上直接跑樹莓派伺服器：在 `rpi-server/` 裡 `python server.py --arduino COM5`）
 
 ## 不接樹莓派，用 Serial Monitor 測
 
@@ -39,17 +46,17 @@ Tools → Serial Monitor，右下角設 **115200 baud**、**Newline**。開啟�
 ```
 HELLO                       → ACK,HELLO
 STATE,300,0,0,IDLE,0,0
-MODULES,15
+MODULES,13
 CFG,SERIAL,4827
 CFG,BUTTON,HOLD,R,1
-MAP,8,8,...E.....T...T....T.........1T...T.........T..2..T...T..........
+MAP,8,8,...E.....T...T....T.........1T...T.........T.....T...T..........
 POS,3,7
 GAME_START,300
 STATE,287,1,0,EXPLORE,3,7
 DUMP                        → 印出 Arduino 目前存的狀態（除錯用，不在協定裡）
 FOO                         → ERR,FOO
 ERR,FOO                     → （沒有回應：收到 ERR 不回 ERR）
-STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派送的，PROTOCOL v0.4 4.8）
+STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派送的，PROTOCOL 4.8）
 ```
 
 開發板上的 LED（心跳燈）：`IDLE` 慢閃、遊戲中快閃、`OVER` 恆亮。
@@ -60,7 +67,7 @@ STAGE,IDLE                  → 回到開局前（Unity 送 RESET 時樹莓派�
 - 失誤燈：`STRIKE,1` 亮一顆（新亮的先快閃一下）；`GAME_OVER,LOSE,STRIKES` 時 3 顆一起閃。
 - 蜂鳴器：見下面「蜂鳴器音效」（輸了倒數會閃）。
 - LCD：第 1 行依階段顯示（`CROSS DEFUSE`、`FIND THE CLUES`、`LEVER TARGET 6`、`PULL ONE WIRE`、`LEVER UNLOCKED`、`TURN THE KEY`、`DEFUSED`／`BOOM`），第 2 行 `SERIAL 4827`（`IDLE` 時一律 `SERIAL ----`）。試 `STAGE,SYNC` 前先送 `CFG,SYNC,3,6`。
-- 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz；那個模組解開後就不亮：`1`＝按鈕、`2`＝摩斯碼，看樹莓派 `STATE` 的 `solved_mask`，最慢 1 秒）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
+- 點矩陣（③）：`IDLE` 整片不亮；`GAME_START` 之後畫地圖：平台恆亮、尖刺球 `T` 慢閃（1 Hz）、線索 `1`～`9` 快閃（4 Hz；那個模組解開後就不亮：`1`＝按鈕，看樹莓派 `STATE` 的 `solved_mask`，最慢 1 秒；`2` 是摩斯碼的線索，未實作，樹莓派不會送）、出口 `E` 雙閃；`POS` 換平台位置；`STAGE,IDLE` 又整片關掉。
 - 點矩陣自動恢復（④）：每 1 秒（`MATRIX_REFRESH_MS`）重送一次 MAX7219 的設定、重畫整片。電源軌比 Mega 晚通電、電源閃一下或接觸不良造成的整片全亮（卡在測試模式）、全暗，最多 1 秒自己恢復，不用重開 Mega；平常重送看不出來。線鬆了還是要插緊。
 - 方向鈕（③）：只在 `EXPLORE` 送 `DIR,UP`／`DOWN`／`LEFT`／`RIGHT`，按一下送一次（按住不連發）；`IDLE`、`SYNC` 等階段按了沒反應。
 - 按鈕模組（⑤）：見下面「按鈕模組單獨測」。
@@ -140,7 +147,7 @@ STAGE,DEFUSE                → LCD 第 1 行 PULL ONE WIRE
 （拔黃線）                  → SOLVED,<seq>,WIRES；拔別條 → FAIL,<seq>,WIRES
 ```
 
-- 送出之後這局就鎖住，再拔別條也不送（樹莓派收到拔錯就 `GAME_OVER,LOSE,WIRE`；結尾關著時拔對就 `GAME_OVER,WIN,DEFUSED`）。下一個 `GAME_START` 或回到 `IDLE` 才解開。
+- 送出之後這局就鎖住，再拔別條也不送（樹莓派收到拔錯就 `GAME_OVER,LOSE,WIRE`；拔對就進 `UNLOCK`，結尾關著時直接 `GAME_OVER,WIN,DEFUSED`）。下一個 `GAME_START` 或回到 `IDLE` 才解開。
 - 「被拔掉」是插著 → 拔掉的那一下（防彈跳 50 ms，`WIRE_DEBOUNCE_MS`）。進 `DEFUSE` 前就沒插的線不算；插回去再拔就算。`EXPLORE`、`SYNC` 時拔線一律忽略。
 - 開局檢查（PROTOCOL 3.1）：`EXPLORE` 時有線沒插好，LCD 第 1 行改成 `PLUG IN RG` 這樣（沒插的線的顏色：R 紅、Y 黃、G 綠、B 藍、W 白），插好就換回原本的內容；不回報樹莓派。
 - `DUMP` 多一個欄位：`wires=11111`（線 1–5，1＝插著、0＝拔掉），可以拿來查哪條線接觸不良。
@@ -148,7 +155,7 @@ STAGE,DEFUSE                → LCD 第 1 行 PULL ONE WIRE
 
 ### 結尾單獨測（⑧）
 
-樹莓派 `features.finale: true` 時，拔對線後進 `UNLOCK`（VR 拉桿解鎖）→ VR 拉下拉桿 → `FINAL`。Arduino 這邊：
+樹莓派的 demo 設定 `features.finale: true`：拔對線後進 `UNLOCK` → VR 玩家把出口拉桿（同步鎖那支）往自己拉下 → `FINAL`。Arduino 這邊：
 
 - **鑰匙盒門鎖**（MG90S，D4）：平常鎖住；進 `FINAL` 時解鎖並響一聲（`UNLOCK` 時也響一聲），玩家自己掀門拿出鑰匙。回到 `IDLE`（RESET）或收到 `GAME_START` 時上鎖，**上鎖前門要先關好**（Unity 在 RESET／START 前會提示操作者把鑰匙轉回 OFF、放回鑰匙盒）。`OVER` 時保持原樣。限速每秒 90°（`KEYBOX_SERVO_DEG_PER_S`，90° 約 1 秒）慢慢轉、起動電流小；開機等 0.6 秒（`KEYBOX_BOOT_DELAY_MS`）才轉，不和同步鎖 SG90 同時起動。轉到位置 0.8 秒後停送脈波（`KEYBOX_SERVO_HOLD_MS`），門沒關好時不會一直頂著。
 - **拆彈鑰匙開關**（主面板，D35，保持型）：只認 `FINAL` 中從 OFF 轉到 ON 的那一下 → `SOLVED,<seq>,FINAL`（送一次就鎖住）。進 `FINAL` 時已經在 ON 要先轉回 OFF；`FINAL` 以外轉鑰匙一律忽略。ON＝接通＝LOW，接點剛好相反時 `config.h` 的 `FINAL_KEY_INVERT` 改 1。
@@ -215,7 +222,7 @@ GAME_START,300
 ```bash
 # 先關掉 Serial Monitor；需要 pyserial（在 rpi-server 的 .venv 裡跑就有）
 python arduino/tools/serial_burst.py COM5                  # Windows
-python arduino/tools/serial_burst.py /dev/ttyACM0          # 樹莓派（要先停掉伺服器）
+python arduino/tools/serial_burst.py /dev/ttyACM0          # 樹莓派（要先 sudo systemctl stop cross-defuse 停掉伺服器）
 python arduino/tools/serial_burst.py COM5 --seconds 30     # 跑久一點
 ```
 
@@ -240,16 +247,16 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | 檔案 | 說明 |
 |---|---|
 | `bomb_firmware.ino` | `setup()`／`loop()`：收 Serial、交給 `game_state`、呼叫各模組 |
-| `config.h` | 模組開關（`ENABLE_XXX`）、時間參數、零件設定（RGB 共陽／共陰、LCD 位址、點矩陣亮度、方向與重送間隔、SG90 的脈波寬度、同步鎖旋鈕方向） |
+| `config.h` | 模組開關（`ENABLE_XXX`）、時間參數、零件設定（RGB 共陽／共陰、LCD 位址、點矩陣亮度、方向與重送間隔、SG90 的脈波寬度、同步鎖旋鈕方向、兩顆伺服馬達的限速、門鎖角度、蜂鳴器頻率）；預設值就是 demo 設定 |
 | `pins.h` | 所有腳位，分 Mega 與 Uno 兩組；Uno 同時開到共用腳位的模組會編譯失敗並說明原因 |
 | `protocol.h/.cpp` | 收行（緩衝 96 bytes，超過 95 字元整行丟掉）、拆逗號、送 `HELLO`／`ERR`／`SOLVED`／`FAIL`／`DIR`／`POT` |
-| `game_state.h/.cpp` | 解析樹莓派送來的每一種指令，存成全域的 `G`（階段、倒數、失誤、序號、各模組的 `CFG`、地圖、平台位置），格式錯或不認得就回 `ERR`（v0.3 的 `TRAP` 在 ④ 刪掉了，收到也回 `ERR`） |
-| `input.h/.cpp` | `DebouncedInput`（按鈕、拔線防彈跳；`invert` 給常閉按鈕用）、`Knob`（旋鈕平滑、0–100、分檔＋遲滯） |
-| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、方向鈕、按鈕、同步鎖、倒數、點矩陣、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
+| `game_state.h/.cpp` | 解析樹莓派送來的每一種指令，存成全域的 `G`（階段、倒數、失誤、序號、各模組的 `CFG`、地圖、平台位置），格式錯或不認得就回 `ERR`（舊協定的 `TRAP` 在 ④ 刪掉了，收到也回 `ERR`；`CFG,MORSE` 照格式解析、存起來，沒有模組用） |
+| `input.h/.cpp` | `DebouncedInput`（按鈕、拔線、鑰匙開關防彈跳；`invert` 給常閉按鈕用）、`Knob`（旋鈕平滑、0–100） |
+| `modules.h/.cpp` | 各模組的 `begin()`／`update(now)` 接在這裡（心跳燈、方向鈕、按鈕、同步鎖、拔線、結尾、倒數、點矩陣、LCD、失誤燈）；慢的輸出一輪一次（`slowOutputTake()`） |
 | `strike_leds.h/.cpp` | ② 3 顆失誤燈（`ENABLE_STRIKE_LEDS`） |
 | `countdown.h/.cpp` | ② TM1637 倒數（只寫有變的位數，一輪一位）、依事件放音效（`ENABLE_COUNTDOWN`） |
 | `sound.h/.cpp` | 無源蜂鳴器的非阻塞音效：每個音效由 `soundNote()` 算出第幾個音，以 `BUZZER_PEAK_HZ` 為中心；優先序見 `sound.h`（⑧ 調整，見上面「蜂鳴器音效」） |
-| `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 2 個位元組（`ENABLE_LCD`） |
+| `lcd_panel.h/.cpp` | ② 16×2 LCD 兩行內容（第 2 行只有序號），只寫有變的字、一輪最多 `LCD_BYTES_PER_SLOT`（1）個位元組（`ENABLE_LCD`） |
 | `panel_text.h/.cpp` | 顯示內容的計算（秒數 → MM:SS、倒數裡有沒有某個數字、LCD 兩行文字），沒有硬體，可以在電腦上測 |
 | `dpad.h/.cpp` | ③ 4 顆方向鈕 → `DIR`（只在 `EXPLORE`、按一下送一次）（`ENABLE_DPAD`） |
 | `button.h/.cpp` | ⑤ 大按鈕（常閉，`BIG_BUTTON_NC`）＋RGB LED：照 `CFG,BUTTON` 判 TAP／HOLD，送 `SOLVED`／`FAIL,BUTTON`；解除後自己鎖住（`ENABLE_BUTTON`） |
@@ -282,22 +289,23 @@ Arduino 的硬體接收緩衝只有 64 bytes，115200 baud 每 ms 進約 11.5 �
 | SG90 訊號（同步鎖） | D5 | 上方 D0–D7 | D9 |
 | RGB 紅／綠／藍 | D8／D9／D10 | 上方 D8–D13 | D5／D6／D7（和方向鈕共用） |
 | 蜂鳴器（無源） | D11 | 上方 D8–D13 | D4 |
-| 摩斯 LED | D12 | 上方 D8–D13 | A2 |
+| （保留）摩斯 LED | D12 | 上方 D8–D13 | — |
 | LCD SDA／SCL | D20／D21 | 上方 D14–D21 | A4／A5 |
 | 方向鈕 上／下／左／右 | D23／D25／D27／D29 | 雙排針・單數排 | D5／D6／D7／D8 |
-| 摩斯送出鈕 | D31 | 雙排針・單數排 | A3 |
+| （保留）摩斯送出鈕 | D31 | 雙排針・單數排 | — |
 | 大按鈕 | D33 | 雙排針・單數排 | D12 |
 | 拆彈鑰匙開關（結尾） | D35 | 雙排針・單數排 | 不支援 |
 | 點矩陣 DIN／CS／CLK | D49／D51／D53 | 雙排針・單數排 | D11／D10／D13 |
 | 拔線 1–5（紅黃綠藍白） | D22／D24／D26／D28／D30 | 雙排針・雙數排 | D5–D8、A3（和方向鈕共用） |
-| 失誤燈 1／2／3 | D32／D34／D36 | 雙排針・雙數排 | A2／A3／D12（和摩斯、大按鈕共用） |
-| 摩斯旋鈕／同步鎖旋鈕 | A0／A1 | 類比 | A0／A1 |
+| 失誤燈 1／2／3 | D32／D34／D36 | 雙排針・雙數排 | A2／A3／D12（和大按鈕、拔線共用） |
+| 同步鎖旋鈕 | A1 | 類比 | A1 |
+| （保留）摩斯旋鈕 | A0 | 類比 | — |
 
-Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」，用單排排線一次插好：尾端雙排針是雙數腳一排、單數腳一排，最上面兩支 5V、最下面兩支 GND。GND 的走法（哪些接電源軌、哪些接 Mega）見 hardware/README.md。
+「（保留）」的三支是摩斯碼的腳（未實作，韌體不用；`pins.h` 只留註解）。Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」，用單排排線一次插好：尾端雙排針是雙數腳一排、單數腳一排，最上面兩支 5V、最下面兩支 GND。GND 的走法（哪些接電源軌、哪些接 Mega）見 hardware/README.md。
 
 - 按鈕（含鑰匙開關）、拔線都用 `INPUT_PULLUP`：按鈕另一腳接 GND，按下＝LOW；拔線一端接腳位、一端接 GND，插著＝LOW、拔掉＝HIGH。大按鈕是常閉接點，放著＝LOW、按下＝HIGH，韌體用 `BIG_BUTTON_NC 1` 反過來。
 - RGB 只用開／關：紅、藍、黃（紅＋綠）、白（紅＋綠＋藍），不需要 PWM 腳。RGB 是共陽：長腳接 5V，三色各串 220 Ω 接 D8–10，腳位 LOW 才亮（`RGB_COMMON_ANODE 1`）。
-- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線、摩斯要另外測（共用腳位）；結尾（鑰匙盒門鎖＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON`、`ENABLE_WIRES` 在 Uno 上預設是 0；要在 Uno 上測按鈕或拔線（一次一個），改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
+- Uno 可以一起開：倒數＋LCD＋失誤燈＋方向鈕＋點矩陣＋同步鎖；按鈕模組、拔線要另外測（共用腳位）；結尾（鑰匙盒門鎖＋拆彈鑰匙開關）只在 Mega 或 Wokwi 上做。`ENABLE_BUTTON`、`ENABLE_WIRES` 在 Uno 上預設是 0；要在 Uno 上測按鈕或拔線（一次一個），改 1 並把 `ENABLE_DPAD`、`ENABLE_STRIKE_LEDS` 改 0。
 
 ## 用 Wokwi 模擬（零件到手前）
 
@@ -305,7 +313,7 @@ Mega 的腳位 11/22 改成「一個模組排在同一排、連續的位置」�
 
 ## 在電腦上跑測試（選用）
 
-協定解析、防彈跳、倒數／LCD／點矩陣的顯示內容、方向鈕、按鈕判題、同步鎖（`POT`、SG90）、點矩陣斷電後的恢復和 `loop()` 時間可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）。同一份測試會用 Mega 和 Uno 的腳位各編一次：
+協定解析、防彈跳、倒數／LCD／點矩陣的顯示內容、方向鈕、按鈕判題、同步鎖（`POT`、SG90）、拔線、結尾（門鎖、鑰匙）、伺服馬達限速、蜂鳴器音效、點矩陣斷電後的恢復和 `loop()` 時間可以不接板子、在電腦上用 g++ 測（Linux、WSL 或 MSYS2）。同一份測試會用 Mega 和 Uno 的腳位各編一次，現在是 Mega 730 項、Uno 623 項，最後一行要是 `0 failed`：
 
 ```bash
 bash arduino/tests/run.sh      # 在 repo 根目錄執行
@@ -320,3 +328,19 @@ bash arduino/tests/run.sh      # 在 repo 根目錄執行
 - 兩顆伺服馬達（同步鎖、鑰匙盒門鎖）、點矩陣和 TM1637 從行動電源的 5V（電源軌）供電，不要接 Arduino 的 5V；電源軌 GND 只用一條線接 Mega。開機時先把線接好再開行動電源。
 - 沒開的模組的伺服馬達訊號線，韌體開機時會拉 LOW（`ENABLE_FINALE 0` 時的 D4、`ENABLE_SYNC 0` 時的 D5）：浮空的話伺服馬達會收到雜訊亂轉。④ 之前的韌體沒有這一步，燒舊版時先拔掉伺服馬達的訊號線。
 - Mega 的 LCD I2C 線是 D20（SDA）／D21（SCL）；Uno 是 A4／A5。
+
+## 開發順序
+
+README 和程式註解裡的 ②–⑧ 是開發的步驟編號（照這個順序做，所以 ⑤ 在 ④ 前面）。每一步一條分支、一個 PR：
+
+| 步驟 | 分支 | 內容 | PR |
+|---|---|---|---|
+| ① | `feature/hw-firmware-base` | 架構：收行、解析、`G`、模組介面、主機測試、Wokwi | #8 |
+| ② | `feature/hw-countdown` | TM1637 倒數、蜂鳴器、LCD、失誤燈；慢的輸出一輪一段 | #12 |
+| ③ | `feature/hw-dpad-matrix` | 方向鈕 → `DIR`、點矩陣地圖；Mega 腳位改單排排線 | #18 |
+| ⑤ | `feature/hw-button` | 大按鈕（常閉）＋RGB LED、TAP／HOLD 判題 | #26 |
+| ④ | `feature/hw-sync` | 同步鎖旋鈕 → `POT`、`LEVER` → SG90；點矩陣斷電自動恢復 | #32 |
+| ⑥ | `feature/hw-wires` | 拔線、開局缺線提示；`tools/boot_probe.py` | #34 |
+| ⑦ | `feature/hw-mega` | 全部模組接上 Mega，壓低 `loop()` 最慢一輪 | #37 |
+| ⑧ | `feature/hw-finale` | 結尾（鑰匙盒門鎖、拆彈鑰匙）、蜂鳴器音效、伺服馬達限速、解開的線索不亮 | #44 |
+| （⑨） | — | 摩斯碼：12/8 砍掉，沒有實作 | — |
