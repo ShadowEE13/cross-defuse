@@ -8,7 +8,8 @@
 |---|---|---|---|
 | 12/9 | dev 3ede488 | `bash arduino/tests/run.sh`（g++，假 library 模擬 115200 baud 收資料、LCD／TM1637 花的時間） | Mega 735 項、Uno 628 項全過；模擬 `loopmax_us` 1960 |
 | 12/9 | `fix/hw-cleanup`（#48） | 同上，另外跑 ASan／UBSan | Mega 730 項、Uno 623 項全過（拿掉摩斯碼後少了相關測試） |
-| 12/9 | dev 3ede488 | `cd rpi-server && python -m pytest`（沒裝 pyserial 的環境） | 175 通過、11 跳過、1 失敗（`test_deploy.py` 的 SIGTERM 測試要 pyserial）。裝好 `requirements-dev.txt` 的結果：（待補） |
+| 12/9 | dev 3ede488 | `cd rpi-server && python -m pytest`（沒裝 pyserial 的環境） | 175 通過、11 跳過、1 失敗（`test_deploy.py` 的 SIGTERM 測試要 pyserial） |
+| 12/9 | `fix/rpi-cleanup`（#50） | 同上（這個分支把那項改成沒裝 pyserial 時跳過） | 沒裝 pyserial：175 通過、12 跳過；Linux（Python 3.10、pyserial 3.5）全部通過；照 README 用範本設定、`--seed 1` 跑完整一局：`WIN` 後 `reset` 回 `IDLE`，0 個 `ERR`。Windows 的結果：（待補） |
 
 ## 2. Arduino 實機（Mega 2560）
 

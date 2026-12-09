@@ -96,7 +96,7 @@ flowchart LR
 |---|---|
 | 通訊協定 | v0.3 新玩法（#7）→ v0.4 尖刺球常駐、結尾開關、Unity 開局與重設（#14）→ v0.5 Arduino 卡在開機程式的偵測與恢復（#35） |
 | Arduino | ① 韌體骨架、指令解析、Wokwi（#8）② 倒數、LCD、失誤燈、蜂鳴器（#12）③ 方向鈕＋點矩陣（#18）⑤ 按鈕：常閉大按鈕＋RGB、短按／長按判題（#26）④ 同步鎖：旋鈕、SG90 指針（#32）⑥ 拔線（#34）⑦ 全部模組接在 Mega 上、壓低 `loop()` 時間（#37）⑧ 結尾（鑰匙盒門鎖、拆彈鑰匙）、提示音、伺服馬達限速、已解線索不亮（#44）繳交前整理（#48） |
-| 樹莓派 | ① 伺服器骨架、握手（#10）② 倒數、`STATE`、失誤、`GAME_OVER`（#11）協定 v0.4（#22）③ 隨機地圖與平台（#23）出題、進同步鎖的條件（#25）④ 同步鎖判定（#27）⑤ 拔線、結尾、勝利（#33）v0.5 探測（#36）⑥ systemd 開機自動啟動（#38）開機等待與預設值修正（#47） |
+| 樹莓派 | ① 伺服器骨架、握手（#10）② 倒數、`STATE`、失誤、`GAME_OVER`（#11）協定 v0.4（#22）③ 隨機地圖與平台（#23）出題、進同步鎖的條件（#25）④ 同步鎖判定（#27）⑤ 拔線、結尾、勝利（#33）v0.5 探測（#36）⑥ systemd 開機自動啟動（#38）開機等待與預設值修正（#47）繳交前整理（#50） |
 | VR | Unity 專案、同步倒數（#20）開局／重設面板（#29）地圖、載人平台、同步鎖（#41）尖刺球、牆上線索、拔線表、3D 拉桿、結果面板（#42）出口拉桿、門上的同步鎖刻度與指針（#45）回到待機時平台回起點（#46） |
 | 硬體 | 零件表、供電、接線表（#9、#13、#16、#19、#40）；模組化炸彈盒（3D 列印） |
 
@@ -188,7 +188,7 @@ INFO    game   PC 已連上
 詳見 [unity/README.md](unity/README.md)。
 
 1. Unity Hub → **Add project from disk** → 選 `unity/CrossDefuseVR/`（Unity 6000.6.0f1）。
-2. 開啟 `Assets/_Project/Scenes/Main.unity`。
+2. 開啟 `Assets/_Project/Scenes/Main.unity`（**一定要開這個場景**；範本的 `Assets/Scenes/SampleScene.unity` 不是遊戲場景）。
 3. 在 `CountdownText` 的 **Server Countdown → Server Address** 填樹莓派 IP：`172.20.10.14`（伺服器在同一台 PC 上時填 `127.0.0.1`）。只能填 IPv4 位址。
 4. 頭盔連上 PC（Air Link）：
     1. PC 開啟 **Meta Horizon Link** 並登入，確認 **Settings → General → OpenXR Runtime** 是 Meta Horizon Link；**Project Settings → XR Plug-in Management** 的桌面（Windows／Standalone）分頁已勾選 **OpenXR**。
@@ -281,6 +281,7 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤（v0.1
 | `feature/rpi-probe` | 協定 v0.5：探測 Arduino 卡在開機程式、重新開埠 | #36 |
 | `feature/rpi-deploy` | ⑥ systemd 開機自動啟動 | #38 |
 | `fix/rpi-boot-wait` | 開機等待時不送資料、握手逾時重新開埠；摩斯碼預設關、範本開結尾 | #47 |
+| `fix/rpi-cleanup` | 繳交前整理：沒裝 pyserial 時跳過、README 補完整一局與開發順序 | #50 |
 | **VR（Unity）** | | |
 | `feature/unity-setup` | Unity 專案、接收 `STATE` 同步倒數 | #20 |
 | `feature/vr-start-reset` | 開局／重設面板（`START`／`RESET`、逾時重送、重設前提示） | #29 |
@@ -294,7 +295,7 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤（v0.1
 | `docs/protocol-v0.3`、`docs/protocol-v0.4`、`docs/protocol-v0.5` | 通訊協定各版與謎題規則 | #7、#14、#35 |
 | `docs/git-workflow`、`docs/merge-rule`、`docs/merge-rule-v2`、`docs/repo-rules` | Git 協作流程、合併規則、分支保護 | #1、#5、#15、#6 |
 | `docs/phased-plan`、`docs/member-info` | 分階段計畫、成員資料 | #2、#4 |
-| `docs/readme-v0.4`、`docs/readme-v0.1`、`docs/readme-v0.9` | 根 README 各版 | #21、#30、這一版 |
+| `docs/readme-v0.4`、`docs/readme-v0.1`、`docs/readme-v0.9` | 根 README 各版 | #21、#30、#49 |
 | `docs/rpi-deploy` | 樹莓派實機部署紀錄 | #17 |
 | `docs/final-report` | 定稿報告 | #28 |
 | `docs/dev-log` | 開發日誌與週記（長期分支，每週合併一次） | #24、#39 |
@@ -321,7 +322,7 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤（v0.1
 | 開局後一直進不了同步鎖 | `config.yaml` 開了 `features.morse`（沒有摩斯碼模組） | 維持 `false`（範本的設定） |
 | 點矩陣全亮或完全不亮 | 接觸不良（MAX7219 收不到指令時會停在全亮） | 插緊或焊好點矩陣的線；韌體每秒重送設定，接好後會自己恢復 |
 | 蜂鳴器一直嗡嗡叫 | TM1637、點矩陣的電流讓共用的 GND 起伏 | 蜂鳴器的 GND 單獨拉一條線回 Mega（見 hardware/README「供電」） |
-| 樹莓派不穩、自己重開 | 供電不足；VR 拉桿快速來回拉時 SG90 跟著甩，電流尖峰拉低電壓 | 韌體已限制伺服馬達轉速；`vcgencmd get_throttled` 要是 `throttled=0x0`；行動電源 A 口要能給 5V 3A，SG90 旁的 470 µF 要接 |
+| 樹莓派不穩、自己重開 | 供電不足；VR 拉桿快速來回拉時 SG90 跟著甩，電流尖峰拉低電壓 | 韌體已限制伺服馬達轉速（12/9 實機確認快速來回拉不會再重開）；`vcgencmd get_throttled` 要是 `throttled=0x0`；行動電源 A 口要能給 5V 3A，SG90 旁的 470 µF 要接（見 hardware/README「供電」） |
 | 開 Unity 專案跳出升級提示 | Unity 版本不同 | 安裝「軟體環境」指定的版本 |
 | 場景出現 Missing Script／Missing Prefab | `.meta` 檔缺失 | 用 `git clone` 取得完整專案 |
 
@@ -333,7 +334,7 @@ main          穩定版本；只在里程碑時從 dev 合併並打標籤（v0.1
 | 產生提案與定稿報告的預期完成示意圖 | Canva AI 圖像生成 |
 | 輔助規劃 repo 結構、Git 協作流程、通訊協定、開發日誌與文件 | Claude（Anthropic） |
 | 輔助撰寫 Arduino 韌體（含提示音設計）、樹莓派伺服器、測試程式的初稿與除錯 | Claude（Anthropic） |
-| 輔助設計模組化炸彈盒的 3D 模型（OpenSCAD）與組裝步驟 | Claude（Anthropic） |
+| 輔助撰寫模組化炸彈盒的 3D 模型產生腳本（Python，輸出 STL／DXF）與組裝步驟 | Claude（Anthropic） |
 | 輔助撰寫 Unity 的 Start／Reset 面板與 UDP 指令收送、確認回覆與逾時重送，並用本機伺服器和假 Arduino 驗證開局、重設與倒數（PR #29） | OpenAI Codex |
 | 輔助撰寫 Unity 的出口拉桿、門上的同步鎖刻度與指針、回到待機時平台回起點（PR #45、#46） | Claude（Anthropic） |
 | 輔助審查 Unity 的 PR（UDP 收包、Wi-Fi 斷線後重連、封包行尾 `\r`、協定對照） | Claude（Anthropic） |
