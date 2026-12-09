@@ -1,6 +1,6 @@
 // ============================================================
 // Cross Defuse：實體炸彈韌體（Arduino Mega 2560／開發時用 Uno）
-// 通訊：USB Serial <-> Raspberry Pi，指令格式見 protocol/PROTOCOL.md（v0.3）
+// 通訊：USB Serial <-> Raspberry Pi，指令格式見 protocol/PROTOCOL.md
 //
 // 架構（見 arduino/README.md）：
 //   protocol.*    收行、拆逗號、送訊息

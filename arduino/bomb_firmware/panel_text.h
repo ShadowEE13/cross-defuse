@@ -20,13 +20,13 @@ void formatLcdLine2(char *out, const char *serial);
 
 // LCD 第 1 行，依階段而定（不足 16 字元的部分補空白）。out 至少 17 bytes
 //   IDLE     CROSS DEFUSE
-//   EXPLORE  exploreText（摩斯模組給頻率；沒有就是 FIND THE CLUES）
+//   EXPLORE  FIND THE CLUES（有線沒插好時 lcd_panel.cpp 改顯示 PLUG IN …）
 //   SYNC     LEVER TARGET 6
 //   DEFUSE   PULL ONE WIRE
 //   UNLOCK   LEVER UNLOCKED
-//   FINAL    TURN THE KEY（協定 v0.4 4.7；結尾改成鑰匙開關）
+//   FINAL    TURN THE KEY
 //   OVER     DEFUSED／BOOM
-void formatLcdLine1(char *out, const GameState &g, const char *exploreText);
+void formatLcdLine1(char *out, const GameState &g);
 
 // ⑥ 開局檢查：有線沒插好時 EXPLORE 第 1 行改成「PLUG IN RG」（沒插的線的顏色：R 紅、Y 黃、G 綠、B 藍、W 白）。
 // missing 的 bit i＝第 i+1 條沒插。out 至少 17 bytes

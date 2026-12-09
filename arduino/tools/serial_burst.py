@@ -6,7 +6,7 @@ Arduino 的硬體接收緩衝只有 64 bytes，loop() 一輪要在約 5 ms 內�
 同時讓階段在 EXPLORE／SYNC 之間切換、平台一直移動，逼 LCD、點矩陣、TM1637 一直重寫；
 SYNC 時也送 LEVER（SG90 跟著轉），Arduino 每次進 SYNC 會回一行 POT（算在「其他回覆」裡）。
 
-用法（先關掉 Arduino IDE 的 Serial Monitor；在樹莓派上要先停掉伺服器）：
+用法（先關掉 Arduino IDE 的 Serial Monitor；在樹莓派上要先 sudo systemctl stop cross-defuse 停掉伺服器）：
     python arduino/tools/serial_burst.py COM5             # Windows（裝置管理員查 COM 號碼）
     python arduino/tools/serial_burst.py /dev/ttyACM0     # 樹莓派（或 /dev/serial/by-id/...）
     python arduino/tools/serial_burst.py COM5 --seconds 30 --gap-ms 5

@@ -1,13 +1,14 @@
 #pragma once
 // ============================================================
 // 韌體設定：模組開關、時間參數、零件設定
+// 這裡的預設值就是 demo（Mega 2560）用的設定，燒錄前不用改。
 // 腳位在 pins.h；協定在 protocol/PROTOCOL.md
 // ============================================================
 
 // ---------- 模組開關（1＝編進來，0＝不編）----------
 // Uno 腳位不夠，同時只能開一部分（pins.h 會檢查衝突，衝突時編譯失敗並告訴你哪兩個不能一起開）。
 // Mega 全部開 1。也可以在編譯參數用 -DENABLE_XXX=1 覆蓋（Wokwi、電腦測試用）。
-// 開發順序見 claude/Cross-Defuse-Arduino-開發規劃.md：② 倒數 → ③ 方向鈕＋點矩陣 → ⑤ 按鈕 → ④ 同步鎖 → ⑥ 拔線 → ⑦ 換 Mega → ⑧ 結尾 → ⑨ 摩斯
+// ②–⑧ 是開發順序（arduino/README「開發順序」）。摩斯碼（原本的 ⑨）12/8 砍掉、沒有實作，所以沒有 ENABLE_MORSE。
 #ifndef ENABLE_HEARTBEAT
 #define ENABLE_HEARTBEAT 1   // 板子上的 LED 依階段閃（確認韌體活著；Uno 開點矩陣時會自動關掉，因為 D13 被佔用）
 #endif
@@ -15,7 +16,7 @@
 #define ENABLE_COUNTDOWN 1   // ② TM1637 倒數＋蜂鳴器（需要 TM1637 library）
 #endif
 #ifndef ENABLE_LCD
-#define ENABLE_LCD 1   // ② 16×2 I2C LCD（序號、摩斯頻率、拉桿目標；需要 LiquidCrystal I2C library）
+#define ENABLE_LCD 1   // ② 16×2 I2C LCD（階段提示、拉桿目標、序號；需要 LiquidCrystal I2C library）
 #endif
 #ifndef ENABLE_STRIKE_LEDS
 #define ENABLE_STRIKE_LEDS 1   // ② 3 顆失誤燈
@@ -31,7 +32,7 @@
 #endif
 #ifndef ENABLE_BUTTON
 #if defined(ARDUINO_AVR_MEGA2560) || defined(__AVR_ATmega2560__)
-#define ENABLE_BUTTON 1   // ⑤ 大按鈕＋RGB 燈條（TAP／HOLD 判題）
+#define ENABLE_BUTTON 1   // ⑤ 大按鈕＋RGB LED（TAP／HOLD 判題）
 #else
 #define ENABLE_BUTTON 0   // Uno：按鈕的 RGB 和方向鈕共用腳位，要測按鈕時改 1、把 ENABLE_DPAD 和 ENABLE_STRIKE_LEDS 改 0
 #endif
@@ -49,9 +50,6 @@
 #else
 #define ENABLE_FINALE 0   // Uno 腳位不夠，結尾只支援 Mega
 #endif
-#endif
-#ifndef ENABLE_MORSE
-#define ENABLE_MORSE 0   // ⑨ 摩斯 LED＋旋鈕＋送出鈕
 #endif
 
 // ---------- 通訊 ----------
@@ -77,7 +75,7 @@
 #ifndef BIG_BUTTON_NC
 #define BIG_BUTTON_NC      1    // 大按鈕是常閉接點（TEND T2BMRR-2B）：放著＝LOW、按下＝HIGH，讀值反過來。換常開按鈕或 Wokwi 時改 0
 #endif
-#define MORSE_POSITIONS    8    // 摩斯旋鈕檔位 0–7
+#define MORSE_POSITIONS    8    // CFG,MORSE 的檔位 0–7（摩斯碼未實作：協定還有這個指令，只檢查格式、存起來）
 // ⑧ 鑰匙盒門鎖（MG90S）：鎖住＝舵臂朝左伸進門勾、解鎖＝轉 90° 朝後（硬體 12/8 定）。
 // 裝法：開機會先轉到鎖住的角度，這時把舵臂朝左裝上；解鎖轉錯方向（朝前）就把 KEYBOX_UNLOCKED_DEG 改 180
 // （arduino/README「結尾單獨測」）

@@ -58,7 +58,6 @@ uint16_t lastSeq();
 
 // 模組代號（PROTOCOL 第 3 節），送 SOLVED／FAIL 時用
 #define MOD_NAME_BUTTON F("BUTTON")
-#define MOD_NAME_MORSE  F("MORSE")
 #define MOD_NAME_WIRES  F("WIRES")
 #define MOD_NAME_FINAL  F("FINAL")   // 拆彈鑰匙開關（PROTOCOL 3.2）
 #define DIR_NAME_UP     F("UP")

@@ -24,7 +24,7 @@ static void rgbWrite(bool r, bool g, bool b) {
   digitalWrite(PIN_RGB_B, b ? on : off);
 }
 
-static char rgbShown_ = '?';       // 燈條現在的顏色（0＝不亮）：沒變就不寫腳位
+static char rgbShown_ = '?';       // RGB LED 現在的顏色（0＝不亮）：沒變就不寫腳位
 
 static void rgbShow(char color) {
   if (color == rgbShown_) return;
@@ -65,7 +65,7 @@ static void judge(uint32_t now) {
 
 void buttonBegin() {
   btn_.begin(PIN_BIG_BUTTON, DEBOUNCE_MS, BIG_BUTTON_NC);
-  // 先寫「不亮」的電位再設成 OUTPUT：共陽 LED 的話，pinMode 預設輸出 LOW 會讓燈條在開機時閃一下
+  // 先寫「不亮」的電位再設成 OUTPUT：共陽 LED 的話，pinMode 預設輸出 LOW 會讓 RGB LED 在開機時閃一下
   rgbShown_ = '?';
   rgbShow(0);
   pinMode(PIN_RGB_R, OUTPUT);

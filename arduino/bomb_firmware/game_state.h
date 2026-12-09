@@ -8,7 +8,7 @@
 #include "config.h"
 #include "protocol.h"
 
-// PROTOCOL v0.3 3.1：倒數從 EXPLORE 跑到 FINAL
+// PROTOCOL 3.1：倒數從 EXPLORE 跑到 FINAL
 enum class Stage : uint8_t { IDLE, EXPLORE, SYNC, DEFUSE, UNLOCK, FINAL, OVER };
 
 // solved_mask／enabled_mask 的 bit（PROTOCOL 第 3 節）
@@ -62,7 +62,7 @@ struct GameState {
   bool buttonHold;          // true＝長按（HOLD）、false＝短按（TAP），樹莓派依序號第一位決定
   char buttonColor;         // 'R' 'B' 'Y' 'W'
   uint8_t buttonDigit;      // 0–9
-  char morseWord[MORSE_WORD_MAX + 1];
+  char morseWord[MORSE_WORD_MAX + 1];   // 摩斯碼未實作（12/8 砍）：CFG,MORSE 照協定解析、存起來，沒有模組用
   uint8_t morsePos;         // 0–7
   uint8_t syncKnobTarget;   // 刻度 1–8
   uint8_t syncLeverTarget;  // 刻度 1–8（顯示在 LCD）

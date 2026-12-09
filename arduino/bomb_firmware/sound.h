@@ -3,7 +3,7 @@
 // 蜂鳴器：非阻塞的音效播放（無源蜂鳴器，用 tone()）。⑧ 起音效重新設計：
 //   好事＝上升音、壞事＝下降或刺耳（高低交替）、中性回饋＝很短的喀。
 //   頻率以 config.h 的 BUZZER_PEAK_HZ（蜂鳴器最響的頻率，用 tools/buzzer_sweep 量）為中心。
-//   每個音效由 sound.cpp 的 noteOf() 算出第 i 個音（可以帶一個參數：失誤第幾次、音高第幾階…）。
+//   每個音效由 sound.cpp 的 soundNote() 算出第 i 個音（可以帶一個參數：失誤第幾次、音高第幾階…）。
 //
 // 優先序（數字大的可以打斷小的；一樣大的新的取代舊的；小的不能打斷大的，直接不播）：
 //   6 拆彈成功 WIN、爆炸 LOSE
@@ -32,7 +32,7 @@ enum class Sound : uint8_t {
 void soundBegin(uint8_t pin);
 void soundPlay(Sound s, uint32_t now, uint8_t param = 0);
 void soundUpdate(uint32_t now);
-void soundStop();      // 馬上停（RESET 回到 IDLE 時，PROTOCOL v0.4 4.8）
+void soundStop();      // 馬上停（RESET 回到 IDLE 時，PROTOCOL 4.8）
 Sound soundPlaying();  // 測試、DUMP 用
 uint8_t soundNoteCount(Sound s, uint8_t param);   // 測試用：這個音效有幾個音
 Note soundNote(Sound s, uint8_t param, uint8_t i);  // 測試用：第 i 個音

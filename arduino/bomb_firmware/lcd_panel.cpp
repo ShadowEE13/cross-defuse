@@ -20,9 +20,7 @@ static LiquidCrystal_I2C lcd(LCD_I2C_ADDR, LCD_COLS, 2);
 static char target_[2][LCD_COLS + 1];
 static char shown_[2][LCD_COLS + 1];
 static int8_t curRow_ = -1, curCol_ = -1;   // LCD 游標現在的位置（-1＝不確定，要先 setCursor）
-static const char *exploreText_ = nullptr;
 
-void lcdSetExploreText(const char *text) { exploreText_ = text; }
 
 // 找下一個有差別的字，從 (row, col) 開始往後找。找不到回傳 false
 static bool nextDiff(uint8_t &row, uint8_t &col) {
@@ -76,13 +74,13 @@ void lcdBegin() {
 
 void lcdUpdate(uint32_t now) {
   (void)now;
-  formatLcdLine1(target_[0], G, exploreText_);
+  formatLcdLine1(target_[0], G);
 #if ENABLE_WIRES
   // 開局檢查（PROTOCOL 3.1）：EXPLORE 時有線沒插好，第 1 行改成提示插回去，插好就換回原本的內容
   uint8_t missing = wiresMissingMask();
   if (G.stage == Stage::EXPLORE && missing) formatWireHint(target_[0], missing);
 #endif
-  // 還沒收到序號、或在 IDLE（開機、RESET 之後的開局前畫面，PROTOCOL v0.4 4.8）：SERIAL ----
+  // 還沒收到序號、或在 IDLE（開機、RESET 之後的開局前畫面，PROTOCOL 4.8）：SERIAL ----
   bool showSerial = (G.cfgMask & CFG_SERIAL) && G.stage != Stage::IDLE;
   formatLcdLine2(target_[1], showSerial ? G.serial : "");
   drawSome();

@@ -9,7 +9,7 @@
 看到你按 RESET（回應停了）後再照樣送 --keep 秒，然後停送，量到收到 HELLO 花了幾秒。
 序列埠全程開著（關掉序列埠會讓 Mega 重開，就量不準了）。
 
-用法（先關掉 Serial Monitor 和伺服器）：
+用法（先關掉 Serial Monitor 和伺服器；樹莓派上 sudo systemctl stop cross-defuse）：
     python arduino/tools/boot_probe.py COM15
     python arduino/tools/boot_probe.py COM15 --line HELLO --interval 2   # 模擬「每 2 秒送 HELLO 探測」
 需要 pyserial：在 rpi-server 的 .venv 裡跑就有。

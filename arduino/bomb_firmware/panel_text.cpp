@@ -42,13 +42,13 @@ void formatLcdLine2(char *out, const char *serial) {
   padCopy(out, buf);
 }
 
-void formatLcdLine1(char *out, const GameState &g, const char *exploreText) {
+void formatLcdLine1(char *out, const GameState &g) {
   switch (g.stage) {
     case Stage::IDLE:
       padCopy(out, "CROSS DEFUSE");
       break;
     case Stage::EXPLORE:
-      padCopy(out, (exploreText && *exploreText) ? exploreText : "FIND THE CLUES");
+      padCopy(out, "FIND THE CLUES");
       break;
     case Stage::SYNC: {
       char buf[LCD_COLS + 1] = "LEVER TARGET ";

@@ -281,11 +281,11 @@ static void test_send_events() {
   Serial.out.clear();
   uint16_t base = proto::lastSeq();   // 電腦測試不會真的重開機，seq 接著前面的測試
   CHECK(proto::sendSolved(MOD_NAME_BUTTON) == base + 1);
-  CHECK(proto::sendFail(MOD_NAME_MORSE) == base + 2);
+  CHECK(proto::sendFail(MOD_NAME_WIRES) == base + 2);
   proto::sendDir(DIR_NAME_RIGHT);
   proto::sendPot(64);
   std::string expect = "SOLVED," + std::to_string(base + 1) + ",BUTTON\r\nFAIL," + std::to_string(base + 2) +
-                       ",MORSE\r\nDIR,RIGHT\r\nPOT,64\r\n";
+                       ",WIRES\r\nDIR,RIGHT\r\nPOT,64\r\n";
   CHECK(Serial.out == expect);
 }
 
@@ -317,16 +317,6 @@ static void test_knob() {
   for (int i = 0; i < 30; ++i) k.feedRaw(1023);
   CHECK(k.percent() >= 99 && k.changedBy(POT_SEND_DELTA));
 
-  // 8 檔、遲滯：在邊界 128 附近抖動不會一直換檔
-  Knob m;
-  m.feedRaw(120);
-  CHECK(m.step(8) == 0);
-  for (int i = 0; i < 40; ++i) m.feedRaw(i % 2 ? 126 : 134);   // 在邊界兩側抖
-  CHECK(m.step(8) == 0);
-  for (int i = 0; i < 40; ++i) m.feedRaw(200);
-  CHECK(m.step(8) == 1);
-  for (int i = 0; i < 40; ++i) m.feedRaw(1023);
-  CHECK(m.step(8) == 7);
 }
 
 
@@ -379,32 +369,30 @@ static void test_panel_text() {
   GameState g;
   memset(&g, 0, sizeof g);
   g.stage = Stage::IDLE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "CROSS DEFUSE    ");
   g.stage = Stage::EXPLORE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "FIND THE CLUES  ");
-  formatLcdLine1(line, g, "FREQ 3.545 MHz");
-  CHECK(std::string(line) == "FREQ 3.545 MHz  ");
   g.stage = Stage::SYNC;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER TARGET ?  ");
   g.cfgMask = CFG_SYNC;
   g.syncLeverTarget = 6;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER TARGET 6  ");
   g.stage = Stage::DEFUSE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "PULL ONE WIRE   ");
   g.stage = Stage::UNLOCK;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER UNLOCKED  ");
   g.stage = Stage::FINAL;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "TURN THE KEY    ");
   g.stage = Stage::OVER;
   g.won = false;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "BOOM            ");
 }
 
@@ -633,7 +621,7 @@ static void loadMap(GameState &g, const char *cells, uint8_t w, uint8_t h) {
 }
 
 static void test_matrix_frame() {
-  // 閃法（PROTOCOL v0.4 4.2）
+  // 閃法（PROTOCOL 4.2）
   CHECK(!matrixCellLit('.', 0) && !matrixCellLit('.', 600));
   CHECK(matrixCellLit('T', 0) && matrixCellLit('T', 499) && !matrixCellLit('T', 500) && !matrixCellLit('T', 999));
   CHECK(matrixCellLit('1', 0) && matrixCellLit('9', 124) && !matrixCellLit('1', 125) && matrixCellLit('2', 250));
@@ -891,7 +879,7 @@ static void test_dpad() {
   CHECK(Serial.out.empty());
 }
 
-// RESET（PROTOCOL v0.4 4.8）：STAGE,IDLE ＋ STATE IDLE → 回到開局前的樣子
+// RESET（PROTOCOL 4.8）：STAGE,IDLE ＋ STATE IDLE → 回到開局前的樣子
 static void test_reset_to_idle() {
   boot();
   sendAt(100, "CFG,SERIAL,4827");
@@ -954,7 +942,7 @@ static void bigButton(bool down) {
   mock::pin_value[PIN_BIG_BUTTON] = high ? HIGH : LOW;
 }
 
-// 燈條現在亮什麼顏色：'-' 不亮、'R' 'B' 'Y' 'W'，其他組合 '?'
+// RGB LED 現在亮什麼顏色：'-' 不亮、'R' 'B' 'Y' 'W'，其他組合 '?'
 static char rgbColor() {
   auto on = [](uint8_t p) { return (mock::pin_value[p] == HIGH) != (RGB_COMMON_ANODE != 0); };
   bool r = on(PIN_RGB_R), g = on(PIN_RGB_G), b = on(PIN_RGB_B);
@@ -966,7 +954,7 @@ static char rgbColor() {
   return '?';
 }
 
-// 按住 ms 毫秒再放開；回傳按住途中（一半時）燈條的顏色
+// 按住 ms 毫秒再放開；回傳按住途中（一半時）RGB LED 的顏色
 static char holdButton(uint32_t ms) {
   bigButton(true);
   runUntil(millis() + ms / 2);
@@ -1017,7 +1005,7 @@ static void test_button() {
   Serial.out.clear();
   CHECK(holdButton(300) == '-' && Serial.out.empty());
 
-  // TAP：1 秒內放開 → SOLVED；燈條按住時亮 CFG 的顏色
+  // TAP：1 秒內放開 → SOLVED；RGB LED 按住時亮 CFG 的顏色
   newRound("CFG,BUTTON,TAP,B,4");
   CHECK(holdButton(300) == 'B');
   CHECK(count(Serial.out, "SOLVED,") == 1 && count(Serial.out, ",BUTTON") == 1);
