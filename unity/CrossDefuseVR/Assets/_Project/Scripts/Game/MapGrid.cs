@@ -84,9 +84,11 @@ public sealed class MapGrid : MonoBehaviour
                 tile.sharedMaterial = RuntimeGeometryMaterial.Shared;
                 RuntimeGeometryMaterial.Paint(tile, colors, TileTint, plate);
             }
-            tile.enabled = true;
+            // 密室版：地板是雷射（EscapeRoom 畫的），只有出口格是實體的綠色台子；其他格和石板不顯示。
+            // 格子物件照樣保留，TryGetCellCenter 等位置查詢不受影響。
+            tile.enabled = currentCells[index] == 'E';
         }
-        slabs.enabled = true;
+        slabs.enabled = false;
 
         if (trapField != null)
             trapField.ShowMap(currentCells);

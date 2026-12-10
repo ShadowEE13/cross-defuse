@@ -102,8 +102,12 @@ public sealed class WorldRoundResult : MonoBehaviour
     {
         Transform viewpoint = playerCamera.transform;
         Vector3 forward = HorizontalForward(viewpoint);
-        panel.SetPositionAndRotation(viewpoint.position + forward * viewDistance,
+        // 密室版：面前的牆比 viewDistance 近時，牌子貼到牆前 10 cm，並等比例縮小，看起來一樣大。
+        float clear = EscapeRoom.ClearDistance(viewpoint.position, forward, viewDistance + 0.1f) - 0.1f;
+        float fraction = Mathf.Clamp(clear / viewDistance, 0.3f, 1f);
+        panel.SetPositionAndRotation(viewpoint.position + forward * (viewDistance * fraction),
             Quaternion.LookRotation(forward, Vector3.up));
+        panel.localScale = Vector3.one * fraction;
     }
 
     // 相機前方去掉上下的分量。幾乎正對地板或天空時改用相機的上方：低頭時它指向前方，抬頭時反過來取負號。
