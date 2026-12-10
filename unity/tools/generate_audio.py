@@ -1,4 +1,4 @@
-"""產生 VR 端的音效（Cross Defuse，Unity 美術包 ②、③）。
+"""產生 VR 端的音效（Cross Defuse，Unity 美術包 ②、密室版）。
 
 用法（在 repo 根目錄）：
     python unity/tools/generate_audio.py
@@ -194,6 +194,22 @@ def ambient_drone_loop() -> None:
     save("ambient_drone_loop.wav", tones * swell + wind * 0.3, -3.0)
 
 
+# ---------- 密室版（feature/vr-escape-room） ----------
+
+def cage_unlock() -> None:
+    """房間 2 的籠子打開：兩聲金屬解鎖、往上升的馬達聲、最後一聲提示音。"""
+    t = t_axis(0.2)
+    latch = band(noise(len(t)), 1200, 7000) * env(t, 0.0005, 0.02)
+    latch += sum(np.sin(2 * np.pi * f * t) * env(t, 0.001, 0.06) * 0.5 for f in (420, 960, 1530))
+    t2 = t_axis(0.8)
+    freq = 140 + 160 * t2 / t2[-1]
+    motor = signal.sawtooth(2 * np.pi * np.cumsum(freq) / RATE) * env(t2, 0.05, 0.5) * 0.25
+    motor = band(motor, None, 1800)
+    t3 = t_axis(0.6)
+    ding = bell(t3, 880.0, 0.25) * 0.6
+    save("cage_unlock.wav", place(1.5, (0.0, latch), (0.1, latch * 0.8), (0.18, motor), (0.85, ding)))
+
+
 if __name__ == "__main__":
     strike()
     module_solved()
@@ -207,3 +223,4 @@ if __name__ == "__main__":
     heartbeat()
     platform_move_loop()
     ambient_drone_loop()
+    cage_unlock()

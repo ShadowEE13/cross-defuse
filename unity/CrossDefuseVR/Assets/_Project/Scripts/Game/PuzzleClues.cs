@@ -124,7 +124,13 @@ public sealed class PuzzleClues : MonoBehaviour
         // 在 DEFUSE 時平台已經停在出口，所以用平台的位置定位拔線表。
         bool showWireClue = server.Stage == "DEFUSE";
         if (showWireClue)
-            wireClue.transform.SetPositionAndRotation(platform.position + WireClueOffset, Quaternion.identity);
+        {
+            // 密室版：拔線表掛在房間 2 的後牆（門滑開後走進去看）；沒有密室時照原本放在平台前方。
+            Vector3 position = EscapeRoom.TryGetWireBoardPosition(out Vector3 board)
+                ? board
+                : platform.position + WireClueOffset;
+            wireClue.transform.SetPositionAndRotation(position, Quaternion.identity);
+        }
         if (wireClue.gameObject.activeSelf != showWireClue)
             wireClue.gameObject.SetActive(showWireClue);
     }

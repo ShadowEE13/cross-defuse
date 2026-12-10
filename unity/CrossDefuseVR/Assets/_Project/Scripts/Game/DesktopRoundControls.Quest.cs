@@ -163,10 +163,12 @@ public sealed partial class DesktopRoundControls
                 hint = "Sync: align the knob and lever";
                 break;
             case "DEFUSE":
-                hint = "Defuse: pull the correct wire";
+                // 密室版：拔線表在門後的房間 2。
+                hint = EscapeRoom.IsActive ? "Defuse: enter Room 02, read the wire table" : "Defuse: pull the correct wire";
                 break;
             case "UNLOCK":
-                hint = server.IsUnlockLeverPulled ? "Exit lever pulled" : "Pull the exit lever down";
+                hint = server.IsUnlockLeverPulled ? "Exit lever pulled"
+                    : EscapeRoom.IsActive ? "Cage open: pull the exit lever down" : "Pull the exit lever down";
                 break;
             default:
                 hint = "Key box open: turn the key ON";

@@ -3,9 +3,10 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-// 密室版（feature/vr-escape-room）：執行時在 MapRoot 底下建出房間 1（地圖房）、雷射地板和出口。
+// 密室版（feature/vr-escape-room）：執行時在 MapRoot 底下建出房間 1（地圖房）、雷射地板、出口和房間 2。
 // 進入 Main 場景會自動掛上，不用改場景；場景的 Lighting（#60 的天空、霧、光）照舊。
-// 出口（門、門框、EXIT 燈箱）每局依 MAP 移到出口格（E）那一欄，最上面那面牆跟著重排。
+// 出口組（門、門框、EXIT 燈箱、同步鎖控制台、房間 2）每局依 MAP 移到出口格（E）那一欄，最上面那面牆跟著重排。
+// 門在 DEFUSE 時往上滑開（開門音效在 GameFeedback），回到 IDLE 關上；協定和階段都沒改。
 // 座標都是世界座標（MapRoot 在原點）：X 左右、Y 上下、Z 往地圖深處；地圖第 0 列在 Z = 14.6、第 7 列在 Z = 2。
 // 素材：Resources/Textures（unity/tools/generate_textures.py）、Resources/CrossDefuseLaserGlow.shader。
 [RequireComponent(typeof(MapGrid))]
@@ -26,6 +27,30 @@ public sealed class EscapeRoom : MonoBehaviour
     internal const float DoorHeight = 2.3f;
     // 牆面貼圖一張代表 2 × 2 m。
     private const float WallTextureMeters = 2f;
+    // 門滑開／關上要幾秒。
+    private const float DoorSeconds = 1.6f;
+
+    // 同步鎖控制台：在門旁邊（比較靠房間中間的那一側）從牆上凸出來，拉桿裝在上面，刻度盤貼在上方的牆上。
+    // 拉桿支點離出口那一欄 1.25 m、離牆 0.32 m、高 1.05 m；平台停在出口格時，站到平台前側角落伸手搆得到。
+    private const float ConsoleOffsetX = 1.25f;
+    private const float LeverPivotY = 1.05f;
+    private const float LeverPivotFromWall = 0.32f;
+
+    // 房間 2：門後面的小房間，內部寬 3.6、深 3.4、高 3.0 m，地板跟平台頂面同高，用搖桿走進去。
+    internal const float Room2HalfWidth = 1.8f;
+    internal const float Room2Depth = 3.4f;
+    internal const float Room2Height = 3.0f;
+    internal static float Room2BackZ => FarZ + WallThickness + Room2Depth;
+
+    // 房間 2 後牆：左邊是拔線表，右邊是關著出口拉桿的籠子（都相對出口那一欄）。
+    private const float WireBoardOffsetX = -0.75f;
+    private const float WireBoardY = 1.75f;
+    private const float CageOffsetX = 1.0f;
+    private const float CageHalfWidth = 0.32f;
+    private const float CageDepth = 0.6f;
+    private const float CageTopY = 1.7f;
+    // 籠門往上升開要幾秒。
+    private const float GateSeconds = 0.8f;
 
     // 雷射地板：格線（每 1.8 m）亮、格內每 0.45 m 一條暗的細線。只是畫面，沒有碰撞；往下是深淵。
     private const float LaserY = 0f;
@@ -47,11 +72,15 @@ public sealed class EscapeRoom : MonoBehaviour
     private static readonly Color ExitGreen = new Color(0.3f, 1f, 0.45f);
     private static readonly Color SignYellow = new Color(1f, 0.82f, 0.2f);
     private static readonly Color SignBack = new Color(0.02f, 0.02f, 0.025f);
+    private static readonly Color ConsoleTint = new Color(0.7f, 0.72f, 0.78f);
+    private static readonly Color CageColor = new Color(0.45f, 0.47f, 0.5f);
+    private static readonly Color LockedRed = new Color(1f, 0.15f, 0.08f);
 
     private static EscapeRoom active;
     private static Mesh cubeMesh;
 
     private MapGrid mapGrid;
+    private ServerCountdown server;
     private TMP_FontAsset font;
     private Transform root;
 
@@ -60,21 +89,67 @@ public sealed class EscapeRoom : MonoBehaviour
     private readonly List<Renderer> beacons = new List<Renderer>();
     private MaterialPropertyBlock beaconPaint;
 
-    // 跟著出口那一欄移動的東西。
+    // 最上面那面牆依出口位置重排的四段。
     private Transform farWallLeft;
     private Transform farWallRight;
     private Transform farWallBelowDoor;
     private Transform lintel;
+    // 出口組：整組移到出口那一欄（區域座標的 X = 0 就是那一欄的中心）。
+    private Transform exitGroup;
     private Transform door;
-    private Transform doorFrame;
-    private Transform exitSign;
+    private Transform console;
     private float placedExitX = float.NaN;
+    // 0 = 門關著，1 = 全開。
+    private float doorOpen;
+    // 房間 2 的籠子：籠門、狀態燈、狀態文字。gateOpen 0 = 鎖著，1 = 全開。
+    private Transform cageGate;
+    private Renderer cageLamp;
+    private TextMeshPro cageLabel;
+    private MaterialPropertyBlock lampPaint;
+    private float gateOpen;
+    private string cageState;
 
     // 有沒有密室（其他腳本用來決定要不要配合牆面調整位置）。
     internal static bool IsActive => active != null;
 
     // 目前出口那一欄的 X。待機時沒有地圖，門放在中間（X = 0）。
     internal float ExitX { get; private set; }
+    // 控制台在門的哪一側：+1 右、-1 左，朝房間中間。
+    private float ConsoleSide => ExitX > 0.01f ? -1f : 1f;
+
+    // 同步鎖拉桿（VrSyncLever）的支點位置。回傳 false 時拉桿照原本的方式擺在平台前面。
+    internal static bool TryGetLeverPivot(string stage, out Vector3 pivot)
+    {
+        pivot = Vector3.zero;
+        if (active == null)
+            return false;
+
+        // SYNC：房間 1 門旁牆上的控制台。DEFUSE 起：房間 2 的籠子裡（DEFUSE 鎖著看得到、UNLOCK 籠門打開才拉得到）。
+        if (stage == "SYNC")
+        {
+            pivot = active.ConsolePivot;
+            return true;
+        }
+        if (stage == "DEFUSE" || stage == "UNLOCK" || stage == "FINAL")
+        {
+            pivot = active.CagePivot;
+            return true;
+        }
+        return false;
+    }
+
+    // 拔線表（PuzzleClues 的 WireClue）在房間 2 後牆的位置，文字面向門口。
+    internal static bool TryGetWireBoardPosition(out Vector3 position)
+    {
+        position = Vector3.zero;
+        if (active == null)
+            return false;
+        position = new Vector3(active.ExitX + WireBoardOffsetX, WireBoardY, Room2BackZ - 0.06f);
+        return true;
+    }
+
+    private Vector3 ConsolePivot => new Vector3(ExitX + ConsoleSide * ConsoleOffsetX, LeverPivotY, FarZ - LeverPivotFromWall);
+    private Vector3 CagePivot => new Vector3(ExitX + CageOffsetX, LeverPivotY, Room2BackZ - LeverPivotFromWall);
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Install()
@@ -97,11 +172,12 @@ public sealed class EscapeRoom : MonoBehaviour
     {
         active = this;
         mapGrid = GetComponent<MapGrid>();
-        var server = FindFirstObjectByType<ServerCountdown>();
+        server = FindFirstObjectByType<ServerCountdown>();
         TextMeshPro countdown = server != null ? server.GetComponent<TextMeshPro>() : null;
         if (countdown != null)
             font = countdown.font;
         beaconPaint = new MaterialPropertyBlock();
+        lampPaint = new MaterialPropertyBlock();
 
         root = new GameObject("Escape Room").transform;
         root.SetParent(transform, false);
@@ -138,6 +214,9 @@ public sealed class EscapeRoom : MonoBehaviour
                 laserMaterial.SetColor("_BaseColor", LaserColor * Mathf.Lerp(0.8f, 1.05f, wave));
             }
         }
+
+        UpdateDoor();
+        UpdateCage();
 
         float beat = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (2f * Mathf.PI / BeaconPulseSeconds));
         beaconPaint.SetColor("_BaseColor", Color.Lerp(BeaconDim, BeaconBright, beat * beat));
@@ -345,7 +424,7 @@ public sealed class EscapeRoom : MonoBehaviour
         triangles.Add(start + 3);
     }
 
-    // ---------- 出口（最上面那面牆、門、EXIT 燈箱） ----------
+    // ---------- 出口（最上面那面牆、門、EXIT 燈箱、同步鎖控制台、房間 2） ----------
 
     private void BuildExit()
     {
@@ -355,36 +434,169 @@ public sealed class EscapeRoom : MonoBehaviour
         farWallBelowDoor = CreateWall("Far Wall Below Door", Vector3.zero, Vector3.one, panel, 1f, 1f).transform;
         lintel = CreateWall("Door Lintel", Vector3.zero, Vector3.one, panel, 1f, 1f).transform;
 
-        // 門板嵌在牆的厚度裡；之後滑開時往上收進門楣。
-        Renderer doorRenderer = CreateBox("Exit Door", Vector3.zero, new Vector3(DoorWidth + 0.1f, DoorHeight, 0.08f),
-            RuntimeGeometryMaterial.Shared, Color.white, RuntimeGeometryMaterial.Texture("door_panel"), Vector2.one, true);
-        door = doorRenderer.transform;
+        exitGroup = new GameObject("Exit Group").transform;
+        exitGroup.SetParent(root, false);
+        float wallZ = FarZ + WallThickness / 2f;
+
+        // 門板嵌在牆的厚度裡，滑開時往上收進門楣。有碰撞：關著時走不過去。
+        door = CreatePart("Exit Door", exitGroup, new Vector3(0f, FloorY + DoorHeight / 2f, wallZ),
+            new Vector3(DoorWidth + 0.1f, DoorHeight, 0.08f), RuntimeGeometryMaterial.Shared, Color.white,
+            RuntimeGeometryMaterial.Texture("door_panel"), Vector2.one, true).transform;
 
         // 門框：兩側和上方的黃黑斜紋，稍微凸出牆面。
-        doorFrame = new GameObject("Door Frame").transform;
-        doorFrame.SetParent(root, false);
         Texture2D hazard = RuntimeGeometryMaterial.Texture("hazard_stripes");
         float postHeight = DoorHeight + 0.14f;
-        CreatePart("Post Left", doorFrame, new Vector3(-DoorWidth / 2f - 0.07f, postHeight / 2f, -0.03f),
+        float frameZ = FarZ - 0.03f;
+        CreatePart("Door Post Left", exitGroup, new Vector3(-DoorWidth / 2f - 0.07f, FloorY + postHeight / 2f, frameZ),
             new Vector3(0.14f, postHeight, 0.06f), RuntimeGeometryMaterial.Shared, Color.white, hazard, new Vector2(1f, 8f));
-        CreatePart("Post Right", doorFrame, new Vector3(DoorWidth / 2f + 0.07f, postHeight / 2f, -0.03f),
+        CreatePart("Door Post Right", exitGroup, new Vector3(DoorWidth / 2f + 0.07f, FloorY + postHeight / 2f, frameZ),
             new Vector3(0.14f, postHeight, 0.06f), RuntimeGeometryMaterial.Shared, Color.white, hazard, new Vector2(1f, 8f));
-        CreatePart("Header", doorFrame, new Vector3(0f, DoorHeight + 0.07f, -0.03f),
+        CreatePart("Door Header", exitGroup, new Vector3(0f, FloorY + DoorHeight + 0.07f, frameZ),
             new Vector3(DoorWidth + 0.28f, 0.14f, 0.06f), RuntimeGeometryMaterial.Shared, Color.white, hazard, new Vector2(5f, 1f));
 
         // 門上方的綠色 EXIT 燈箱（不吃光）。
-        exitSign = new GameObject("Exit Sign").transform;
-        exitSign.SetParent(root, false);
+        var exitSign = new GameObject("Exit Sign").transform;
+        exitSign.SetParent(exitGroup, false);
+        exitSign.localPosition = new Vector3(0f, FloorY + DoorHeight + 0.45f, FarZ - 0.06f);
         CreatePart("Box", exitSign, new Vector3(0f, 0f, 0.04f), new Vector3(1.0f, 0.36f, 0.1f),
             RuntimeGeometryMaterial.Unlit, SignBack, null, Vector2.one);
-        CreatePart("Glow Bar", exitSign, new Vector3(0f, -0.2f, 0.0f), new Vector3(1.0f, 0.025f, 0.03f),
+        CreatePart("Glow Bar", exitSign, new Vector3(0f, -0.2f, 0f), new Vector3(1.0f, 0.025f, 0.03f),
             RuntimeGeometryMaterial.Unlit, ExitGreen, null, Vector2.one);
         TextMeshPro label = CreateLabel("Text", exitSign, new Vector3(0f, 0f, -0.015f), new Vector2(0.96f, 0.34f), 2.6f, ExitGreen);
         label.text = "EXIT";
         label.fontStyle = FontStyles.Bold;
+
+        BuildConsole();
+        BuildRoom2();
     }
 
-    // 依出口那一欄的 X 重排最上面那面牆：門的左右兩段、門楣、門下方，以及門、門框、EXIT 燈箱。
+    // 同步鎖控制台：從牆上凸出來的箱子，頂面在拉桿底座下面；底下一塊斜撐。
+    // 拉桿本身（SyncLock、LeverBase）是場景裡原本那支，VrSyncLever 依 TryGetLeverPivot 搬過來。
+    // 控制台浮在平台頂面上方 0.25 m 以上，平台沿第 0 列經過時不會撞到平台本體；沒有碰撞。
+    private void BuildConsole()
+    {
+        console = new GameObject("Sync Console").transform;
+        console.SetParent(exitGroup, false);
+        BuildLeverMount(console, FarZ);
+    }
+
+    // 拉桿底下那個從牆上凸出來的箱子＋斜撐＋警示條。wallZ 是牆面的 Z，箱子往 -Z 凸出 0.5 m。
+    private void BuildLeverMount(Transform parent, float wallZ)
+    {
+        Texture2D panel = RuntimeGeometryMaterial.Texture("wall_panel");
+        float top = LeverPivotY - 0.155f;
+        CreatePart("Box", parent, new Vector3(0f, top - 0.2f, wallZ - 0.25f), new Vector3(0.55f, 0.4f, 0.5f),
+            RuntimeGeometryMaterial.Shared, ConsoleTint, panel, new Vector2(0.3f, 0.2f));
+        CreatePart("Brace", parent, new Vector3(0f, top - 0.55f, wallZ - 0.12f), new Vector3(0.3f, 0.3f, 0.24f),
+            RuntimeGeometryMaterial.Shared, ConsoleTint * 0.7f, panel, new Vector2(0.15f, 0.15f));
+        CreatePart("Trim", parent, new Vector3(0f, top - 0.02f, wallZ - 0.505f), new Vector3(0.55f, 0.04f, 0.02f),
+            RuntimeGeometryMaterial.Shared, Color.white, RuntimeGeometryMaterial.Texture("hazard_stripes"), new Vector2(3f, 0.25f));
+    }
+
+    // 房間 2 後牆的籠子：拉桿底座＋四根柱子、頂板、兩側欄杆（不動），前面的籠門（UNLOCK 時往上升開），
+    // 上方一顆狀態燈和一行字（鎖著紅色 LOCKED、打開綠色 PULL TO EXIT）。拉桿是場景裡那一支，VrSyncLever 搬進來。
+    private void BuildCage(Transform room)
+    {
+        var cage = new GameObject("Exit Lever Cage").transform;
+        cage.SetParent(room, false);
+        cage.localPosition = new Vector3(CageOffsetX, 0f, 0f);
+        float wallZ = Room2BackZ;
+        BuildLeverMount(cage, wallZ);
+
+        float bottom = LeverPivotY - 0.155f;
+        float height = CageTopY - bottom;
+        float frontZ = wallZ - CageDepth;
+        float middleY = (bottom + CageTopY) / 2f;
+        var frame = new List<(Vector3, Vector3)>();
+        foreach (float x in new[] { -CageHalfWidth, CageHalfWidth })
+        {
+            foreach (float z in new[] { frontZ, wallZ - 0.02f })
+                frame.Add((new Vector3(x, middleY, z), new Vector3(0.03f, height, 0.03f)));
+            for (int i = 1; i < 5; i++)
+                frame.Add((new Vector3(x, middleY, frontZ + CageDepth * i / 5f), new Vector3(0.015f, height, 0.015f)));
+        }
+        frame.Add((new Vector3(0f, CageTopY, wallZ - CageDepth / 2f), new Vector3(2f * CageHalfWidth + 0.03f, 0.03f, CageDepth)));
+        CombineBoxes("Cage Frame", frame, RuntimeGeometryMaterial.Shared, CageColor, cage);
+
+        // 籠門的原點在籠子正面底部，往上升 height 就整個離開開口。
+        var gate = new List<(Vector3, Vector3)>();
+        for (int i = 0; i < 8; i++)
+        {
+            float x = -CageHalfWidth + 2f * CageHalfWidth * (i + 0.5f) / 8f;
+            gate.Add((new Vector3(x, height / 2f, 0f), new Vector3(0.015f, height, 0.015f)));
+        }
+        gate.Add((new Vector3(0f, 0.015f, 0f), new Vector3(2f * CageHalfWidth, 0.03f, 0.03f)));
+        gate.Add((new Vector3(0f, height - 0.03f, 0f), new Vector3(2f * CageHalfWidth, 0.03f, 0.03f)));
+        cageGate = CombineBoxes("Cage Gate", gate, RuntimeGeometryMaterial.Shared, CageColor, cage).transform;
+        cageGate.localPosition = new Vector3(0f, bottom, frontZ - 0.02f);
+
+        cageLamp = CreatePart("Status Lamp", cage, new Vector3(0f, CageTopY + 0.2f, wallZ - 0.07f), new Vector3(0.14f, 0.14f, 0.12f),
+            RuntimeGeometryMaterial.Unlit, LockedRed, null, Vector2.one);
+        CreatePart("Label Back", cage, new Vector3(0f, CageTopY + 0.48f, wallZ - 0.02f), new Vector3(0.9f, 0.24f, 0.03f),
+            RuntimeGeometryMaterial.Unlit, SignBack, null, Vector2.one);
+        cageLabel = CreateLabel("Status Text", cage, new Vector3(0f, CageTopY + 0.48f, wallZ - 0.04f), new Vector2(0.86f, 0.22f), 1.6f, LockedRed);
+        cageLabel.fontStyle = FontStyles.Bold;
+        cageLabel.text = "LOCKED";
+    }
+
+    // 房間 2 的外殼：門檻、地板、三面牆、天花板、燈。地板和牆有碰撞，玩家走得進去、走不出去。
+    // 前牆就是房間 1 最上面那面牆（PlaceExit 會讓它夠寬）。
+    private void BuildRoom2()
+    {
+        var room = new GameObject("Room 2").transform;
+        room.SetParent(exitGroup, false);
+        Texture2D panel = RuntimeGeometryMaterial.Texture("wall_panel");
+        float innerFront = FarZ + WallThickness;
+        float backZ = Room2BackZ;
+        float depth = backZ - innerFront;
+        float centerZ = (innerFront + backZ) / 2f;
+        float wallHeight = Room2Height + 0.5f;
+        float wallCenterY = FloorY + Room2Height / 2f - 0.25f;
+
+        // 門檻：門洞裡那一段地板，前緣離平台前緣 0.5 cm。
+        float sillFront = FarZ - 0.07f;
+        CreatePart("Sill", room, new Vector3(0f, FloorY / 2f, (sillFront + innerFront) / 2f),
+            new Vector3(DoorWidth, FloorY, innerFront - sillFront), RuntimeGeometryMaterial.Shared, Color.white,
+            RuntimeGeometryMaterial.Texture("platform_plate"), new Vector2(1f, 0.3f), true);
+        CreatePart("Floor", room, new Vector3(0f, FloorY / 2f, centerZ),
+            new Vector3(2f * Room2HalfWidth, FloorY, depth), RuntimeGeometryMaterial.Shared, Color.white,
+            RuntimeGeometryMaterial.Texture("tile_plate"), new Vector2(2f, 2f), true);
+        CreatePart("Wall Left", room, new Vector3(-Room2HalfWidth - WallThickness / 2f, wallCenterY, centerZ),
+            new Vector3(WallThickness, wallHeight, depth + WallThickness), RuntimeGeometryMaterial.Shared, WallTint,
+            panel, new Vector2(depth, wallHeight) / WallTextureMeters, true);
+        CreatePart("Wall Right", room, new Vector3(Room2HalfWidth + WallThickness / 2f, wallCenterY, centerZ),
+            new Vector3(WallThickness, wallHeight, depth + WallThickness), RuntimeGeometryMaterial.Shared, WallTint,
+            panel, new Vector2(depth, wallHeight) / WallTextureMeters, true);
+        CreatePart("Wall Back", room, new Vector3(0f, wallCenterY, backZ + WallThickness / 2f),
+            new Vector3(2f * Room2HalfWidth + 2f * WallThickness, wallHeight, WallThickness), RuntimeGeometryMaterial.Shared,
+            WallTint, panel, new Vector2(2f * Room2HalfWidth, wallHeight) / WallTextureMeters, true);
+        // 天花板從最上面那面牆的中間蓋到後牆外緣，不會凸出到房間 1。
+        float ceilingFront = FarZ + WallThickness / 2f;
+        float ceilingBack = backZ + WallThickness;
+        CreatePart("Ceiling", room, new Vector3(0f, FloorY + Room2Height + 0.1f, (ceilingFront + ceilingBack) / 2f),
+            new Vector3(2f * Room2HalfWidth + 2f * WallThickness, 0.2f, ceilingBack - ceilingFront), RuntimeGeometryMaterial.Shared,
+            CeilingTint, panel, new Vector2(2f * Room2HalfWidth, depth) / WallTextureMeters, true);
+        CreatePart("Ceiling Light", room, new Vector3(0f, FloorY + Room2Height - 0.01f, centerZ),
+            new Vector3(1.6f, 0.02f, 0.6f), RuntimeGeometryMaterial.Unlit, CeilingLightColor, null, Vector2.one);
+        CreatePart("Light Strip Left", room, new Vector3(-Room2HalfWidth + 0.02f, FloorY + Room2Height - 0.4f, centerZ),
+            new Vector3(0.04f, 0.05f, depth), RuntimeGeometryMaterial.Unlit, StripColor, null, Vector2.one);
+        CreatePart("Light Strip Right", room, new Vector3(Room2HalfWidth - 0.02f, FloorY + Room2Height - 0.4f, centerZ),
+            new Vector3(0.04f, 0.05f, depth), RuntimeGeometryMaterial.Unlit, StripColor, null, Vector2.one);
+
+        var sign = new GameObject("Room 2 Sign").transform;
+        sign.SetParent(room, false);
+        sign.localPosition = new Vector3(-Room2HalfWidth + 0.06f, FloorY + 2.1f, centerZ);
+        sign.localRotation = Quaternion.Euler(0f, -90f, 0f);
+        CreatePart("Back", sign, new Vector3(0f, 0f, 0.01f), new Vector3(1.3f, 0.5f, 0.02f),
+            RuntimeGeometryMaterial.Unlit, SignBack, null, Vector2.one);
+        TextMeshPro label = CreateLabel("Text", sign, new Vector3(0f, 0f, -0.005f), new Vector2(1.2f, 0.45f), 2.2f, StripColor);
+        label.text = "ROOM 02\n<size=60%>CONTROL</size>";
+        label.fontStyle = FontStyles.Bold;
+
+        BuildCage(room);
+    }
+
+    // 依出口那一欄的 X 重排最上面那面牆（門的左右兩段、門楣、門下方），並把出口組移過去。
     private void PlaceExit(float exitX)
     {
         placedExitX = exitX;
@@ -392,8 +604,9 @@ public sealed class EscapeRoom : MonoBehaviour
         float wallZ = FarZ + WallThickness / 2f;
         float doorLeft = exitX - DoorWidth / 2f;
         float doorRight = exitX + DoorWidth / 2f;
-        float outerLeft = -HalfWidth - WallThickness;
-        float outerRight = HalfWidth + WallThickness;
+        // 出口在最邊邊那一欄時，房間 2 會超出房間 1 的寬度；最上面那面牆一起加寬，房間 2 的前牆才不會缺一角。
+        float outerLeft = Mathf.Min(-HalfWidth, exitX - Room2HalfWidth) - WallThickness;
+        float outerRight = Mathf.Max(HalfWidth, exitX + Room2HalfWidth) + WallThickness;
         float wallHeight = Height + PitDepth;
         float wallCenterY = (Height - PitDepth) / 2f;
 
@@ -401,7 +614,7 @@ public sealed class EscapeRoom : MonoBehaviour
             new Vector3(doorLeft - outerLeft, wallHeight, WallThickness));
         FitWall(farWallRight, new Vector3((doorRight + outerRight) / 2f, wallCenterY, wallZ),
             new Vector3(outerRight - doorRight, wallHeight, WallThickness));
-        // 門下方的牆頂比門檻低 1 cm，之後房間 2 的地板蓋在上面時不會跟它重疊閃爍。
+        // 門下方的牆頂比門檻低 1 cm，跟門檻的地板不會重疊閃爍。
         float belowTop = FloorY - 0.01f;
         FitWall(farWallBelowDoor, new Vector3(exitX, (belowTop - PitDepth) / 2f, wallZ),
             new Vector3(DoorWidth, belowTop + PitDepth, WallThickness));
@@ -409,9 +622,51 @@ public sealed class EscapeRoom : MonoBehaviour
         FitWall(lintel, new Vector3(exitX, (lintelBottom + Height) / 2f, wallZ),
             new Vector3(DoorWidth, Height - lintelBottom, WallThickness));
 
-        door.position = new Vector3(exitX, FloorY + DoorHeight / 2f, wallZ);
-        doorFrame.position = new Vector3(exitX, FloorY, FarZ);
-        exitSign.position = new Vector3(exitX, FloorY + DoorHeight + 0.45f, FarZ - 0.06f);
+        exitGroup.localPosition = new Vector3(exitX, 0f, 0f);
+        console.localPosition = new Vector3(ConsoleSide * ConsoleOffsetX, 0f, 0f);
+    }
+
+    // UNLOCK、FINAL 時籠門打開、燈變綠；OVER 維持原狀；其他時候鎖著。解鎖音效在 GameFeedback（DEFUSE→UNLOCK）。
+    private void UpdateCage()
+    {
+        string stage = server != null ? server.Stage : null;
+        bool open = stage == "UNLOCK" || stage == "FINAL";
+        bool keep = stage == "OVER" && gateOpen > 0.5f;
+        float target = open || keep ? 1f : 0f;
+        if (!Mathf.Approximately(gateOpen, target))
+        {
+            gateOpen = Mathf.MoveTowards(gateOpen, target, Time.unscaledDeltaTime / GateSeconds);
+            float height = CageTopY - (LeverPivotY - 0.155f);
+            Vector3 gatePosition = cageGate.localPosition;
+            gatePosition.y = LeverPivotY - 0.155f + Mathf.SmoothStep(0f, 1f, gateOpen) * height;
+            cageGate.localPosition = gatePosition;
+        }
+
+        string state = stage == "FINAL" || (stage == "UNLOCK" && server.IsUnlockLeverPulled) ? "LEVER PULLED"
+            : open || keep ? "PULL TO EXIT" : "LOCKED";
+        if (state == cageState)
+            return;
+
+        cageState = state;
+        Color color = state == "LOCKED" ? LockedRed : ExitGreen;
+        cageLabel.text = state;
+        cageLabel.color = color;
+        lampPaint.SetColor("_BaseColor", color);
+        cageLamp.SetPropertyBlock(lampPaint);
+    }
+
+    // DEFUSE、UNLOCK、FINAL 時門開著；OVER 維持原狀；其他（IDLE、EXPLORE、SYNC）關上。斷線重連時照目前階段直接追上。
+    private void UpdateDoor()
+    {
+        string stage = server != null ? server.Stage : null;
+        bool open = stage == "DEFUSE" || stage == "UNLOCK" || stage == "FINAL";
+        float target = open || (stage == "OVER" && doorOpen > 0.5f) ? 1f : 0f;
+        if (Mathf.Approximately(doorOpen, target))
+            return;
+
+        doorOpen = Mathf.MoveTowards(doorOpen, target, Time.unscaledDeltaTime / DoorSeconds);
+        float lift = Mathf.SmoothStep(0f, 1f, doorOpen) * (DoorHeight + 0.05f);
+        door.localPosition = new Vector3(0f, FloorY + DoorHeight / 2f + lift, FarZ + WallThickness / 2f);
     }
 
     private void FitWall(Transform wall, Vector3 center, Vector3 size)
@@ -427,12 +682,36 @@ public sealed class EscapeRoom : MonoBehaviour
 
     private float Clear(Vector3 origin, Vector3 direction)
     {
-        // 在房間 1 裡：射線離開房間 1 內側的距離（往下算到深淵底）。
-        var roomMin = new Vector3(-HalfWidth, -PitDepth, BackZ);
-        var roomMax = new Vector3(HalfWidth, Height, FarZ);
-        if (Inside(origin, roomMin, roomMax))
-            return ExitDistance(origin, direction, roomMin, roomMax);
-        return float.PositiveInfinity;
+        // 房間 1 內側（往下算到深淵底）；房間 2 內側（門洞那段牆的厚度也算進房間 2）。
+        var room1Min = new Vector3(-HalfWidth, -PitDepth, BackZ);
+        var room1Max = new Vector3(HalfWidth, Height, FarZ);
+        var room2Min = new Vector3(ExitX - Room2HalfWidth, FloorY, FarZ);
+        var room2Max = new Vector3(ExitX + Room2HalfWidth, FloorY + Room2Height, Room2BackZ);
+
+        bool inRoom1 = Inside(origin, room1Min, room1Max);
+        bool inRoom2 = !inRoom1 && Inside(origin, room2Min, room2Max);
+        if (!inRoom1 && !inRoom2)
+            return float.PositiveInfinity;
+
+        float distance = inRoom1
+            ? ExitDistance(origin, direction, room1Min, room1Max)
+            : ExitDistance(origin, direction, room2Min, room2Max);
+
+        // 門開著、射線剛好從門洞穿過去：接著算另一個房間。
+        Vector3 hit = origin + direction * distance;
+        if (Mathf.Abs(hit.z - FarZ) < 0.01f && InDoorway(hit))
+        {
+            distance += inRoom1
+                ? ExitDistance(hit, direction, room2Min, room2Max)
+                : ExitDistance(hit, direction, room1Min, room1Max);
+        }
+        return distance;
+    }
+
+    private bool InDoorway(Vector3 point)
+    {
+        float openHeight = DoorHeight * Mathf.SmoothStep(0f, 1f, doorOpen);
+        return Mathf.Abs(point.x - ExitX) < DoorWidth / 2f && point.y >= FloorY && point.y < FloorY + openHeight;
     }
 
     private static bool Inside(Vector3 point, Vector3 min, Vector3 max)
@@ -481,13 +760,14 @@ public sealed class EscapeRoom : MonoBehaviour
         return renderer;
     }
 
-    // 掛在 parent 底下、用區域座標擺的小方塊（沒有碰撞）。
+    // 掛在 parent 底下、用區域座標擺的方塊。solid 是 false 時沒有碰撞。
     private Renderer CreatePart(string partName, Transform parent, Vector3 localPosition, Vector3 size, Material material,
-        Color color, Texture2D texture, Vector2 tiling)
+        Color color, Texture2D texture, Vector2 tiling, bool solid = false)
     {
         GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
         box.name = partName;
-        Destroy(box.GetComponent<Collider>());
+        if (!solid)
+            Destroy(box.GetComponent<Collider>());
         box.transform.SetParent(parent, false);
         box.transform.localPosition = localPosition;
         box.transform.localScale = size;
@@ -531,7 +811,9 @@ public sealed class EscapeRoom : MonoBehaviour
     }
 
     // 很多個不會動的小方塊合成一個網格，只多一次繪製。
-    private void CombineBoxes(string meshName, List<(Vector3 center, Vector3 size)> boxes, Material material, Color color)
+    // parent 是 null 時放在 root 底下、用世界座標；有 parent 時用 parent 的區域座標。
+    private Renderer CombineBoxes(string meshName, List<(Vector3 center, Vector3 size)> boxes, Material material, Color color,
+        Transform parent = null)
     {
         if (cubeMesh == null)
         {
@@ -553,11 +835,12 @@ public sealed class EscapeRoom : MonoBehaviour
         var mesh = new Mesh { name = meshName };
         mesh.CombineMeshes(parts, true, true);
         var combined = new GameObject(meshName, typeof(MeshFilter), typeof(MeshRenderer));
-        combined.transform.SetParent(root, false);
+        combined.transform.SetParent(parent != null ? parent : root, false);
         combined.GetComponent<MeshFilter>().sharedMesh = mesh;
         var renderer = combined.GetComponent<MeshRenderer>();
         renderer.sharedMaterial = material;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         RuntimeGeometryMaterial.Paint(renderer, new MaterialPropertyBlock(), color);
+        return renderer;
     }
 }

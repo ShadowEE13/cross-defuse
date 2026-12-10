@@ -69,9 +69,11 @@ public sealed class VrSyncLever : MonoBehaviour
         bool syncing = stage == "SYNC";
         // UNLOCK、FINAL 時當出口拉桿。FINAL 代表伺服器已收到拉下，畫成拉到底。
         bool exitLever = stage == "UNLOCK" || stage == "FINAL";
+        // 密室版：DEFUSE 時拉桿已經在房間 2 的籠子裡，看得到但鎖著（直立、紅色、不能抓）。
+        bool caged = stage == "DEFUSE" && EscapeRoom.IsActive;
         // 底座和把手在同步和結尾階段一起顯示。只有 SYNC 或 UNLOCK 可以操作把手。
-        // DEFUSE 時先收起來，不然直立的拉桿會擋在拔線規則牌前面；UNLOCK 再出現當出口拉桿。
-        bool visible = syncing || exitLever;
+        // 沒有密室時，DEFUSE 先收起來，不然直立的拉桿會擋在拔線規則牌前面；UNLOCK 再出現當出口拉桿。
+        bool visible = syncing || exitLever || caged;
         if (leverPivot.gameObject.activeSelf != visible)
             leverPivot.gameObject.SetActive(visible);
         if (leverBase != null && leverBase.activeSelf != visible)
@@ -79,7 +81,8 @@ public sealed class VrSyncLever : MonoBehaviour
         if (!visible)
             return;
 
-        transform.position = platform.position + LockOffset;
+        // 密室版：SYNC 時在門旁牆上的控制台（EscapeRoom 提供位置）；沒有密室時照原本擺在平台前面。
+        transform.position = EscapeRoom.TryGetLeverPivot(stage, out Vector3 pivot) ? pivot : platform.position + LockOffset;
         bool canMove = syncing ? server.CanMoveLever : server.CanPullUnlockLever;
         if (handle.enabled != canMove)
             handle.enabled = canMove;
@@ -101,7 +104,12 @@ public sealed class VrSyncLever : MonoBehaviour
         if (!selected || syncing)
             exitGrabber = null;
 
-        if (exitLever)
+        if (caged)
+        {
+            leverPivot.localRotation = Quaternion.identity;
+            SetTint(0);
+        }
+        else if (exitLever)
         {
             float pull = stage == "FINAL" ? 1f : server.UnlockPull / 100f;
             // 繞 X 軸倒向玩家。負的角度讓把手頂端朝 -Z，也就是站在平台上的玩家。
