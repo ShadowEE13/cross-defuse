@@ -184,6 +184,9 @@ public sealed class GameFeedback : MonoBehaviour
         if (won)
         {
             Play(defused, DefusedVolume);
+            // 密室版：房間 2 後牆滑開，配上開門聲。
+            if (EscapeRoom.IsActive)
+                Play(door, DoorVolume);
             StartCoroutine(DoublePulse());
         }
         else

@@ -10,12 +10,19 @@ public sealed class WorldRoundResult : MonoBehaviour
     private float viewDistance = 1.6f;
     // 結果牌偏離正前方超過這個角度（只看水平方向）就重新擺到玩家前面，轉頭或低頭時不會找不到。
     private const float RecenterAngle = 60f;
+    // 牌子的半寬（底板 1.38 m 的一半＋一點邊）。擺放時中間和左右兩邊各量一次到牆、籠子的距離，邊緣也不會插進去。
+    private const float PanelHalfWidth = 0.72f;
+    private const float WallMargin = 0.1f;
+    // 失誤上限（伺服器 game.max_strikes），只用來顯示「n/3」。
+    private const int MaxStrikes = 3;
 
     private ServerCountdown server;
     private Camera playerCamera;
     private Transform panel;
     private TextMeshPro title;
     private TextMeshPro detail;
+    // 贏的時候第三行：剩餘時間和失誤次數。
+    private TextMeshPro stats;
 
     private void Awake()
     {
@@ -34,7 +41,8 @@ public sealed class WorldRoundResult : MonoBehaviour
         Renderer renderer = background.GetComponent<Renderer>();
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
-        renderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
+        // 底板不吃光（Unlit），房間的光線怎麼變，白字和深色底的對比都一樣。
+        renderer.sharedMaterial = RuntimeGeometryMaterial.Unlit;
         var paint = new MaterialPropertyBlock();
         paint.SetColor("_BaseColor", new Color(0.025f, 0.04f, 0.065f));
         renderer.SetPropertyBlock(paint);
@@ -42,6 +50,8 @@ public sealed class WorldRoundResult : MonoBehaviour
         title = CreateLabel("Result Title", 0.10f, font);
         title.fontStyle = FontStyles.Bold;
         detail = CreateLabel("Result Detail", -0.10f, font);
+        stats = CreateLabel("Result Stats", -0.18f, font);
+        stats.color = new Color(0.72f, 0.76f, 0.82f);
         panel.gameObject.SetActive(false);
     }
 
@@ -81,16 +91,30 @@ public sealed class WorldRoundResult : MonoBehaviour
         }
 
         bool won = server.RoundWon;
+        // 密室版贏了：房間 2 後牆打開（EscapeRoom），牌子寫「逃出去了」。輸的時候維持原本的樣子。
+        bool escaped = won && EscapeRoom.IsActive;
         title.color = won ? new Color(0.38f, 0.95f, 0.7f) : new Color(1f, 0.46f, 0.4f);
-        SetLabel(title, won ? "DEFUSED" : "ROUND FAILED", 1.14f, 0.16f);
+        SetLabel(title, escaped ? "ESCAPED!" : won ? "DEFUSED" : "ROUND FAILED", 1.14f, 0.16f);
         SetLabel(detail, server.RoundEndReason switch
         {
+            "DEFUSED" when escaped => "Bomb defused - the way out is open",
             "DEFUSED" => "All required modules solved",
             "TIME" => "Time ran out",
             "WIRE" => "Wrong wire pulled",
             "STRIKES" => "Too many strikes",
             _ => server.RoundEndReason
         }, 1.12f, 0.08f);
+
+        // 贏的時候：標題往上、說明居中，第三行灰色小字寫剩餘時間和失誤次數（還沒收到秒數時只寫失誤）。
+        title.transform.localPosition = new Vector3(0f, won ? 0.13f : 0.10f, -0.025f);
+        detail.transform.localPosition = new Vector3(0f, won ? -0.04f : -0.10f, -0.025f);
+        stats.gameObject.SetActive(won);
+        if (won)
+        {
+            int seconds = server.SecondsLeft;
+            string strikes = $"Strikes {server.StrikeCount}/{MaxStrikes}";
+            SetLabel(stats, seconds >= 0 ? $"Time left {seconds / 60:00}:{seconds % 60:00}  |  {strikes}" : strikes, 1.0f, 0.055f);
+        }
 
         PlaceInFront();
         panel.gameObject.SetActive(true);
@@ -102,9 +126,18 @@ public sealed class WorldRoundResult : MonoBehaviour
     {
         Transform viewpoint = playerCamera.transform;
         Vector3 forward = HorizontalForward(viewpoint);
-        // 密室版：面前的牆比 viewDistance 近時，牌子貼到牆前 10 cm，並等比例縮小，看起來一樣大。
-        float clear = EscapeRoom.ClearDistance(viewpoint.position, forward, viewDistance + 0.1f) - 0.1f;
-        float fraction = Mathf.Clamp(clear / viewDistance, 0.3f, 1f);
+        // 密室版：面前的牆、籠子比 viewDistance 近時，牌子貼到它們前面 10 cm，並等比例縮小，看起來一樣大。
+        // 牌子等比例縮小時左右邊緣的方向不變，所以中間、左緣、右緣三個方向各量一次，取最近的。
+        Vector3 right = Vector3.Cross(Vector3.up, forward);
+        float fraction = 1f;
+        foreach (float side in new[] { 0f, -1f, 1f })
+        {
+            Vector3 target = forward * viewDistance + right * (side * PanelHalfWidth);
+            float length = target.magnitude;
+            float clear = EscapeRoom.ClearDistance(viewpoint.position, target / length, length + WallMargin) - WallMargin;
+            fraction = Mathf.Min(fraction, clear / length);
+        }
+        fraction = Mathf.Clamp(fraction, 0.3f, 1f);
         panel.SetPositionAndRotation(viewpoint.position + forward * (viewDistance * fraction),
             Quaternion.LookRotation(forward, Vector3.up));
         panel.localScale = Vector3.one * fraction;
