@@ -27,6 +27,8 @@ public sealed partial class DesktopRoundControls : MonoBehaviour
     {
         // Awake 是 Unity 初始化時呼叫的方法。GetComponent 從同一個物件取得指定型別的元件。
         server = GetComponent<ServerCountdown>();
+        // 倒數跟著頭走，電腦接頭盔（Link）和頭盔單機版都一樣，所以不分平台都移到視野下緣。
+        PlaceCountdown();
         if (Application.platform == RuntimePlatform.Android)
             CreateQuestPanel();
     }

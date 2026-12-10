@@ -8,6 +8,8 @@ public sealed class WorldRoundResult : MonoBehaviour
 {
     [SerializeField, Min(0.5f), Tooltip("結果牌距離玩家相機的公尺數。")]
     private float viewDistance = 1.6f;
+    // 結果牌偏離正前方超過這個角度（只看水平方向）就重新擺到玩家前面，轉頭或低頭時不會找不到。
+    private const float RecenterAngle = 60f;
 
     private ServerCountdown server;
     private Camera playerCamera;
@@ -64,13 +66,19 @@ public sealed class WorldRoundResult : MonoBehaviour
             return;
         }
 
-        if (panel.gameObject.activeSelf)
-            return;
-
         if (playerCamera == null)
             playerCamera = Camera.main;
         if (playerCamera == null)
             return;
+
+        if (panel.gameObject.activeSelf)
+        {
+            // 已經顯示：玩家轉身轉太遠，就把牌子移回正前方。
+            Vector3 toPanel = Vector3.ProjectOnPlane(panel.position - playerCamera.transform.position, Vector3.up);
+            if (Vector3.Angle(HorizontalForward(playerCamera.transform), toPanel) > RecenterAngle)
+                PlaceInFront();
+            return;
+        }
 
         bool won = server.RoundWon;
         title.color = won ? new Color(0.38f, 0.95f, 0.7f) : new Color(1f, 0.46f, 0.4f);
@@ -84,9 +92,27 @@ public sealed class WorldRoundResult : MonoBehaviour
             _ => server.RoundEndReason
         }, 1.12f, 0.08f);
 
-        Transform viewpoint = playerCamera.transform;
-        panel.SetPositionAndRotation(viewpoint.position + viewpoint.forward * viewDistance, viewpoint.rotation);
+        PlaceInFront();
         panel.gameObject.SetActive(true);
+    }
+
+    // 擺在眼睛高度的正前方，牌子保持直立。只用水平方向，
+    // 結束那一刻玩家正低頭看視野下緣的倒數，牌子也不會被擺到地板或平台裡。
+    private void PlaceInFront()
+    {
+        Transform viewpoint = playerCamera.transform;
+        Vector3 forward = HorizontalForward(viewpoint);
+        panel.SetPositionAndRotation(viewpoint.position + forward * viewDistance,
+            Quaternion.LookRotation(forward, Vector3.up));
+    }
+
+    // 相機前方去掉上下的分量。幾乎正對地板或天空時改用相機的上方：低頭時它指向前方，抬頭時反過來取負號。
+    private static Vector3 HorizontalForward(Transform viewpoint)
+    {
+        Vector3 forward = Vector3.ProjectOnPlane(viewpoint.forward, Vector3.up);
+        if (forward.sqrMagnitude < 0.01f)
+            forward = Vector3.ProjectOnPlane(viewpoint.forward.y < 0f ? viewpoint.up : -viewpoint.up, Vector3.up);
+        return forward.normalized;
     }
 
     private static void SetLabel(TextMeshPro label, string message, float width, float height)

@@ -185,6 +185,14 @@ public sealed class ServerCountdown : MonoBehaviour
             ReportSocketError(exception);
         }
 
+        // 超過一秒沒收到 STATE 就算斷線，倒數改回 --:--，不要停在最後收到的秒數讓人以為還在跑。
+        // 重新收到 STATE 時 displayedSeconds 是 -1，一定跟伺服器秒數不同，倒數會馬上寫回來。
+        if (!IsConnected && displayedSeconds != -1)
+        {
+            displayedSeconds = -1;
+            countdownText.text = "--:--";
+        }
+
         if (ShouldSendHello(now))
         {
             nextHelloAt = now + HelloInterval;
