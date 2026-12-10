@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 // 進入 Main 場景會自動掛上，不用改場景；場景的 Lighting（#60 的天空、霧、光）照舊。
 // 出口組（門、門框、EXIT 燈箱、同步鎖控制台、房間 2）每局依 MAP 移到出口格（E）那一欄，最上面那面牆跟著重排。
 // 門在 DEFUSE 時往上滑開（開門音效在 GameFeedback），回到 IDLE 關上；協定和階段都沒改。
+// 逃脫成功（OVER 而且 WIN）：房間 2 後牆、拔線表後面那段牆往旁邊滑開，外面是亮著暖白光的走廊，玩家可以走出去。
 // 座標都是世界座標（MapRoot 在原點）：X 左右、Y 上下、Z 往地圖深處；地圖第 0 列在 Z = 14.6、第 7 列在 Z = 2。
 // 素材：Resources/Textures（unity/tools/generate_textures.py）、Resources/CrossDefuseLaserGlow.shader。
 [RequireComponent(typeof(MapGrid))]
@@ -51,6 +52,18 @@ public sealed class EscapeRoom : MonoBehaviour
     private const float CageTopY = 1.7f;
     // 籠門往上升開要幾秒。
     private const float GateSeconds = 0.8f;
+
+    // 逃脫出口：房間 2 後牆相對出口那一欄 -1.45～0.15 m、高 2.4 m 的一段（就是拔線表後面），
+    // WIN 時 1.5 秒往右滑進牆裡。外面是一段長 4 m、寬 2.2 m 的走廊，牆面全是不吃光的暖白色，看起來像透進來的光。
+    private const float EscapeLeft = -1.45f;
+    private const float EscapeRight = 0.15f;
+    private const float EscapeHeight = 2.4f;
+    private const float EscapeSeconds = 1.5f;
+    private const float CorridorMargin = 0.3f;
+    private const float CorridorLength = 4f;
+    private const float CorridorHeight = 2.8f;
+    // 外面的暖白光，跟房間裡的冷色燈條做對比。
+    private static readonly Color DaylightColor = new Color(1f, 0.92f, 0.76f);
 
     // 雷射地板：格線（每 1.8 m）亮、格內每 0.45 m 一條暗的細線。只是畫面，沒有碰撞；往下是深淵。
     private const float LaserY = 0f;
@@ -108,6 +121,11 @@ public sealed class EscapeRoom : MonoBehaviour
     private MaterialPropertyBlock lampPaint;
     private float gateOpen;
     private string cageState;
+    // 逃脫出口：滑門、外面的走廊和光（逃脫時才顯示）、光的材質。escapeOpen 0 = 關著，1 = 全開。
+    private Transform escapeDoor;
+    private GameObject escapeArea;
+    private Material daylightMaterial;
+    private float escapeOpen;
 
     // 有沒有密室（其他腳本用來決定要不要配合牆面調整位置）。
     internal static bool IsActive => active != null;
@@ -193,6 +211,8 @@ public sealed class EscapeRoom : MonoBehaviour
             active = null;
         if (laserMaterial != null)
             Destroy(laserMaterial);
+        if (daylightMaterial != null)
+            Destroy(daylightMaterial);
     }
 
     private void Update()
@@ -217,6 +237,7 @@ public sealed class EscapeRoom : MonoBehaviour
 
         UpdateDoor();
         UpdateCage();
+        UpdateEscape();
 
         float beat = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (2f * Mathf.PI / BeaconPulseSeconds));
         beaconPaint.SetColor("_BaseColor", Color.Lerp(BeaconDim, BeaconBright, beat * beat));
@@ -567,9 +588,7 @@ public sealed class EscapeRoom : MonoBehaviour
         CreatePart("Wall Right", room, new Vector3(Room2HalfWidth + WallThickness / 2f, wallCenterY, centerZ),
             new Vector3(WallThickness, wallHeight, depth + WallThickness), RuntimeGeometryMaterial.Shared, WallTint,
             panel, new Vector2(depth, wallHeight) / WallTextureMeters, true);
-        CreatePart("Wall Back", room, new Vector3(0f, wallCenterY, backZ + WallThickness / 2f),
-            new Vector3(2f * Room2HalfWidth + 2f * WallThickness, wallHeight, WallThickness), RuntimeGeometryMaterial.Shared,
-            WallTint, panel, new Vector2(2f * Room2HalfWidth, wallHeight) / WallTextureMeters, true);
+        BuildBackWall(room, wallCenterY - wallHeight / 2f, wallCenterY + wallHeight / 2f);
         // 天花板從最上面那面牆的中間蓋到後牆外緣，不會凸出到房間 1。
         float ceilingFront = FarZ + WallThickness / 2f;
         float ceilingBack = backZ + WallThickness;
@@ -594,6 +613,151 @@ public sealed class EscapeRoom : MonoBehaviour
         label.fontStyle = FontStyles.Bold;
 
         BuildCage(room);
+        BuildEscape(room);
+    }
+
+    // 房間 2 的後牆分成四段，中間留逃脫出口；出口平常由一片跟牆一樣的滑門擋住（拔線表就掛在它前面）。
+    private void BuildBackWall(Transform room, float bottom, float top)
+    {
+        Texture2D panel = RuntimeGeometryMaterial.Texture("wall_panel");
+        float z = Room2BackZ + WallThickness / 2f;
+        float outerLeft = -Room2HalfWidth - WallThickness;
+        float outerRight = Room2HalfWidth + WallThickness;
+        float openingTop = FloorY + EscapeHeight;
+        AddWallPiece("Wall Back Left", room, outerLeft, EscapeLeft, bottom, top, z, panel);
+        AddWallPiece("Wall Back Right", room, EscapeRight, outerRight, bottom, top, z, panel);
+        AddWallPiece("Wall Back Lintel", room, EscapeLeft, EscapeRight, openingTop, top, z, panel);
+        // 出口下方的牆頂比地板低 1 cm，跟走廊的地板不會重疊閃爍。
+        AddWallPiece("Wall Back Below", room, EscapeLeft, EscapeRight, bottom, FloorY - 0.01f, z, panel);
+
+        // 滑門嵌在牆的厚度裡，左右各多 5 cm 藏進牆；打開時往右滑進右邊那段牆。
+        float width = EscapeRight - EscapeLeft + 0.1f;
+        escapeDoor = CreatePart("Escape Door", room, new Vector3((EscapeLeft + EscapeRight) / 2f, FloorY + EscapeHeight / 2f, z),
+            new Vector3(width, EscapeHeight, 0.08f), RuntimeGeometryMaterial.Shared, WallTint * 0.85f, panel,
+            new Vector2(width, EscapeHeight) / WallTextureMeters, true).transform;
+    }
+
+    private void AddWallPiece(string pieceName, Transform room, float left, float right, float bottom, float top, float z,
+        Texture2D panel)
+    {
+        var size = new Vector3(right - left, top - bottom, WallThickness);
+        CreatePart(pieceName, room, new Vector3((left + right) / 2f, (bottom + top) / 2f, z), size, RuntimeGeometryMaterial.Shared,
+            WallTint, panel, new Vector2(size.x, size.y) / WallTextureMeters, true);
+    }
+
+    // 逃脫出口外面：暖白色的走廊（地板、兩側、天花板、盡頭都有碰撞），加上照進房間 2 的光：
+    // 出口平面上的一層光幕、斜照進來的三道光、地上的一片光。光都用雷射地板的加法 shader，顏色換成暖白。
+    private void BuildEscape(Transform room)
+    {
+        escapeArea = new GameObject("Escape Daylight").gameObject;
+        escapeArea.transform.SetParent(room, false);
+        Transform area = escapeArea.transform;
+        float backZ = Room2BackZ;
+        float start = backZ + WallThickness;
+        float end = start + CorridorLength;
+        float left = EscapeLeft - CorridorMargin;
+        float right = EscapeRight + CorridorMargin;
+        float middleX = (left + right) / 2f;
+        float middleZ = (start + end) / 2f;
+        float ceiling = FloorY + CorridorHeight;
+
+        CreatePart("Floor", area, new Vector3(middleX, FloorY / 2f, (backZ + end) / 2f), new Vector3(right - left, FloorY, end - backZ),
+            RuntimeGeometryMaterial.Unlit, DaylightColor * 0.82f, null, Vector2.one, true);
+        CreatePart("Wall Left", area, new Vector3(left - 0.1f, (FloorY + ceiling) / 2f, middleZ), new Vector3(0.2f, CorridorHeight, CorridorLength),
+            RuntimeGeometryMaterial.Unlit, DaylightColor * 0.95f, null, Vector2.one, true);
+        CreatePart("Wall Right", area, new Vector3(right + 0.1f, (FloorY + ceiling) / 2f, middleZ), new Vector3(0.2f, CorridorHeight, CorridorLength),
+            RuntimeGeometryMaterial.Unlit, DaylightColor * 0.95f, null, Vector2.one, true);
+        CreatePart("Ceiling", area, new Vector3(middleX, ceiling + 0.1f, middleZ), new Vector3(right - left + 0.4f, 0.2f, CorridorLength),
+            RuntimeGeometryMaterial.Unlit, DaylightColor, null, Vector2.one, true);
+        CreatePart("End", area, new Vector3(middleX, (FloorY + ceiling) / 2f, end + 0.1f), new Vector3(right - left + 0.4f, CorridorHeight, 0.2f),
+            RuntimeGeometryMaterial.Unlit, Color.Lerp(DaylightColor, Color.white, 0.6f), null, Vector2.one, true);
+
+        Shader shader = Resources.Load<Shader>("CrossDefuseLaserGlow");
+        if (shader != null && shader.isSupported)
+        {
+            daylightMaterial = new Material(shader) { name = "Daylight Glow (runtime)" };
+            daylightMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
+            daylightMaterial.SetColor("_BaseColor", Color.black);
+            BuildDaylightGlow(area, backZ);
+        }
+        escapeArea.SetActive(false);
+    }
+
+    private void BuildDaylightGlow(Transform area, float backZ)
+    {
+        var vertices = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var colors = new List<Color>();
+        var triangles = new List<int>();
+        float middleX = (EscapeLeft + EscapeRight) / 2f;
+        float halfWidth = (EscapeRight - EscapeLeft) / 2f;
+        float wallFace = backZ - 0.02f;
+
+        // 光幕：貼著出口、整片淡淡的光，左右兩邊柔和地淡掉。
+        AddSoftQuad(vertices, uvs, colors, triangles,
+            new Vector3(middleX - halfWidth, FloorY, wallFace), new Vector3(middleX + halfWidth, FloorY, wallFace),
+            new Vector3(middleX - halfWidth, FloorY + EscapeHeight, wallFace), new Vector3(middleX + halfWidth, FloorY + EscapeHeight, wallFace),
+            0.35f, 0.35f);
+        // 地上的一片光：從出口往房間裡 2.4 m，越遠越淡、越寬（不超出房間 2 的牆）。
+        float farZ = backZ - 2.4f;
+        float farLeft = Mathf.Max(-Room2HalfWidth + 0.02f, middleX - halfWidth - 0.4f);
+        float farRight = Mathf.Min(Room2HalfWidth - 0.02f, middleX + halfWidth + 0.4f);
+        AddSoftQuad(vertices, uvs, colors, triangles,
+            new Vector3(farLeft, FloorY + 0.004f, farZ), new Vector3(farRight, FloorY + 0.004f, farZ),
+            new Vector3(middleX - halfWidth, FloorY + 0.004f, wallFace), new Vector3(middleX + halfWidth, FloorY + 0.004f, wallFace),
+            0f, 0.8f);
+        // 三道從出口上緣斜照到地上的光。
+        for (int i = -1; i <= 1; i++)
+        {
+            float x = middleX + i * halfWidth * 0.6f;
+            AddSoftQuad(vertices, uvs, colors, triangles,
+                new Vector3(x - 0.2f, FloorY + 0.05f, backZ - 2f), new Vector3(x + 0.2f, FloorY + 0.05f, backZ - 2f),
+                new Vector3(x - 0.12f, FloorY + EscapeHeight - 0.1f, wallFace), new Vector3(x + 0.12f, FloorY + EscapeHeight - 0.1f, wallFace),
+                0f, 0.25f);
+        }
+
+        var mesh = new Mesh { name = "Daylight Glow" };
+        mesh.SetVertices(vertices);
+        mesh.SetUVs(0, uvs);
+        mesh.SetColors(colors);
+        mesh.SetTriangles(triangles, 0);
+        mesh.RecalculateBounds();
+        var glow = new GameObject("Daylight Glow", typeof(MeshFilter), typeof(MeshRenderer));
+        glow.transform.SetParent(area, false);
+        glow.GetComponent<MeshFilter>().sharedMesh = mesh;
+        var renderer = glow.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = daylightMaterial;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+    }
+
+    // 一片左右兩邊柔和淡出的四邊形：中間兩條縱向帶子亮、最外側透明。
+    // bottomStrength、topStrength 是下緣（a、b）和上緣（c、d）的亮度，存在頂點顏色的 alpha。
+    private static void AddSoftQuad(List<Vector3> vertices, List<Vector2> uvs, List<Color> colors, List<int> triangles,
+        Vector3 bottomLeft, Vector3 bottomRight, Vector3 topLeft, Vector3 topRight, float bottomStrength, float topStrength)
+    {
+        float[] across = { 0f, 0.25f, 0.75f, 1f };
+        float[] edge = { 0f, 1f, 1f, 0f };
+        int start = vertices.Count;
+        for (int i = 0; i < across.Length; i++)
+        {
+            vertices.Add(Vector3.Lerp(bottomLeft, bottomRight, across[i]));
+            vertices.Add(Vector3.Lerp(topLeft, topRight, across[i]));
+            uvs.Add(new Vector2(across[i], 0f));
+            uvs.Add(new Vector2(across[i], 1f));
+            colors.Add(new Color(1f, 1f, 1f, bottomStrength * edge[i]));
+            colors.Add(new Color(1f, 1f, 1f, topStrength * edge[i]));
+        }
+        for (int i = 0; i < across.Length - 1; i++)
+        {
+            int a = start + 2 * i;
+            triangles.Add(a);
+            triangles.Add(a + 1);
+            triangles.Add(a + 3);
+            triangles.Add(a);
+            triangles.Add(a + 3);
+            triangles.Add(a + 2);
+        }
     }
 
     // 依出口那一欄的 X 重排最上面那面牆（門的左右兩段、門楣、門下方），並把出口組移過去。
@@ -624,6 +788,27 @@ public sealed class EscapeRoom : MonoBehaviour
 
         exitGroup.localPosition = new Vector3(exitX, 0f, 0f);
         console.localPosition = new Vector3(ConsoleSide * ConsoleOffsetX, 0f, 0f);
+    }
+
+    // 逃脫成功（OVER 而且 WIN）時打開；其他時候（含 Reset 回到 IDLE、新的一局）關上、光收掉。斷線重連時照目前狀態追上。
+    private void UpdateEscape()
+    {
+        bool escaped = server != null && server.Stage == "OVER" && server.RoundWon && server.RoundEndReason != null;
+        float target = escaped ? 1f : 0f;
+        if (Mathf.Approximately(escapeOpen, target))
+            return;
+
+        escapeOpen = Mathf.MoveTowards(escapeOpen, target, Time.unscaledDeltaTime / EscapeSeconds);
+        float eased = Mathf.SmoothStep(0f, 1f, escapeOpen);
+        Vector3 doorPosition = escapeDoor.localPosition;
+        doorPosition.x = (EscapeLeft + EscapeRight) / 2f + eased * (EscapeRight - EscapeLeft + 0.1f);
+        escapeDoor.localPosition = doorPosition;
+
+        bool showDaylight = escapeOpen > 0f;
+        if (escapeArea.activeSelf != showDaylight)
+            escapeArea.SetActive(showDaylight);
+        if (daylightMaterial != null)
+            daylightMaterial.SetColor("_BaseColor", DaylightColor * eased);
     }
 
     // UNLOCK、FINAL 時籠門打開、燈變綠；OVER 維持原狀；其他時候鎖著。解鎖音效在 GameFeedback（DEFUSE→UNLOCK）。
@@ -680,38 +865,128 @@ public sealed class EscapeRoom : MonoBehaviour
 
     // ---------- 避開牆的距離 ----------
 
+    // 三個空間：1 = 房間 1（往下算到深淵底）、2 = 房間 2（門洞那段牆的厚度也算進來）、3 = 逃脫出口外的走廊。
+    // 射線先算離開目前空間的距離；如果剛好從打開的門洞或逃脫出口穿出去，就接著算下一個空間（最多三段）。
+    // 最後再跟擋在路上的東西（房間 1 的控制台、房間 2 的籠子）比，取比較近的。
     private float Clear(Vector3 origin, Vector3 direction)
     {
-        // 房間 1 內側（往下算到深淵底）；房間 2 內側（門洞那段牆的厚度也算進房間 2）。
-        var room1Min = new Vector3(-HalfWidth, -PitDepth, BackZ);
-        var room1Max = new Vector3(HalfWidth, Height, FarZ);
-        var room2Min = new Vector3(ExitX - Room2HalfWidth, FloorY, FarZ);
-        var room2Max = new Vector3(ExitX + Room2HalfWidth, FloorY + Room2Height, Room2BackZ);
-
-        bool inRoom1 = Inside(origin, room1Min, room1Max);
-        bool inRoom2 = !inRoom1 && Inside(origin, room2Min, room2Max);
-        if (!inRoom1 && !inRoom2)
+        int space = SpaceAt(origin);
+        if (space == 0)
             return float.PositiveInfinity;
 
-        float distance = inRoom1
-            ? ExitDistance(origin, direction, room1Min, room1Max)
-            : ExitDistance(origin, direction, room2Min, room2Max);
-
-        // 門開著、射線剛好從門洞穿過去：接著算另一個房間。
-        Vector3 hit = origin + direction * distance;
-        if (Mathf.Abs(hit.z - FarZ) < 0.01f && InDoorway(hit))
+        float distance = 0f;
+        Vector3 point = origin;
+        for (int hop = 0; hop < 3 && space != 0; hop++)
         {
-            distance += inRoom1
-                ? ExitDistance(hit, direction, room2Min, room2Max)
-                : ExitDistance(hit, direction, room1Min, room1Max);
+            SpaceBounds(space, out Vector3 min, out Vector3 max);
+            float step = ExitDistance(point, direction, min, max);
+            distance += step;
+            point += direction * step;
+            space = NextSpace(space, point);
         }
-        return distance;
+
+        return Mathf.Min(distance, ObstacleDistance(origin, direction));
+    }
+
+    private int SpaceAt(Vector3 point)
+    {
+        for (int space = 1; space <= 3; space++)
+        {
+            if (space == 3 && escapeOpen <= 0f)
+                break;
+            SpaceBounds(space, out Vector3 min, out Vector3 max);
+            if (Inside(point, min, max))
+                return space;
+        }
+        return 0;
+    }
+
+    private void SpaceBounds(int space, out Vector3 min, out Vector3 max)
+    {
+        switch (space)
+        {
+            case 1:
+                min = new Vector3(-HalfWidth, -PitDepth, BackZ);
+                max = new Vector3(HalfWidth, Height, FarZ);
+                break;
+            case 2:
+                min = new Vector3(ExitX - Room2HalfWidth, FloorY, FarZ);
+                max = new Vector3(ExitX + Room2HalfWidth, FloorY + Room2Height, Room2BackZ);
+                break;
+            default:
+                min = new Vector3(ExitX + EscapeLeft - CorridorMargin, FloorY, Room2BackZ);
+                max = new Vector3(ExitX + EscapeRight + CorridorMargin, FloorY + CorridorHeight, Room2BackZ + WallThickness + CorridorLength);
+                break;
+        }
+    }
+
+    // point 在 space 的邊界上：從打開的門洞或逃脫出口出去，回傳下一個空間；碰到牆回傳 0。
+    private int NextSpace(int space, Vector3 point)
+    {
+        bool onDoorPlane = Mathf.Abs(point.z - FarZ) < 0.01f;
+        bool onEscapePlane = Mathf.Abs(point.z - Room2BackZ) < 0.01f;
+        if (space == 1 && onDoorPlane && InDoorway(point))
+            return 2;
+        if (space == 2 && onDoorPlane && InDoorway(point))
+            return 1;
+        if (space == 2 && onEscapePlane && InEscape(point))
+            return 3;
+        if (space == 3 && onEscapePlane && InEscape(point))
+            return 2;
+        return 0;
     }
 
     private bool InDoorway(Vector3 point)
     {
         float openHeight = DoorHeight * Mathf.SmoothStep(0f, 1f, doorOpen);
         return Mathf.Abs(point.x - ExitX) < DoorWidth / 2f && point.y >= FloorY && point.y < FloorY + openHeight;
+    }
+
+    private bool InEscape(Vector3 point)
+    {
+        float openWidth = (EscapeRight - EscapeLeft) * Mathf.SmoothStep(0f, 1f, escapeOpen);
+        float x = point.x - ExitX;
+        return x > EscapeLeft && x < EscapeLeft + openWidth && point.y >= FloorY && point.y < FloorY + EscapeHeight;
+    }
+
+    // 擋在路上、比牆近的東西：房間 1 的同步鎖控制台（含拉桿）、房間 2 的籠子（含拉下的把手、上方的燈和字）。
+    private float ObstacleDistance(Vector3 origin, Vector3 direction)
+    {
+        Vector3 console = ConsolePivot;
+        float nearest = EntryDistance(origin, direction,
+            new Vector3(console.x - 0.3f, LeverPivotY - 0.9f, FarZ - 0.52f),
+            new Vector3(console.x + 0.3f, LeverPivotY + 0.45f, FarZ));
+        float cageX = ExitX + CageOffsetX;
+        nearest = Mathf.Min(nearest, EntryDistance(origin, direction,
+            new Vector3(cageX - CageHalfWidth - 0.05f, LeverPivotY - 0.7f, Room2BackZ - CageDepth - 0.12f),
+            new Vector3(cageX + CageHalfWidth + 0.05f, CageTopY + 0.62f, Room2BackZ)));
+        return nearest;
+    }
+
+    // 從盒子外面射進盒子的距離（slab 法）；沒有打到、或起點就在盒子裡面時回傳無限遠（不擋）。
+    private static float EntryDistance(Vector3 origin, Vector3 direction, Vector3 min, Vector3 max)
+    {
+        float near = 0f;
+        float far = float.PositiveInfinity;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            if (Mathf.Abs(direction[axis]) < 1e-6f)
+            {
+                if (origin[axis] < min[axis] || origin[axis] > max[axis])
+                    return float.PositiveInfinity;
+                continue;
+            }
+
+            float t1 = (min[axis] - origin[axis]) / direction[axis];
+            float t2 = (max[axis] - origin[axis]) / direction[axis];
+            if (t1 > t2)
+                (t1, t2) = (t2, t1);
+            near = Mathf.Max(near, t1);
+            far = Mathf.Min(far, t2);
+            if (near > far)
+                return float.PositiveInfinity;
+        }
+        return near > 0f ? near : float.PositiveInfinity;
     }
 
     private static bool Inside(Vector3 point, Vector3 min, Vector3 max)
