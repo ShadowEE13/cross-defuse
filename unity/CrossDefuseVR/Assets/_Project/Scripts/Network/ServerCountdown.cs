@@ -92,6 +92,10 @@ public sealed class ServerCountdown : MonoBehaviour
     public int LeverPosition { get; private set; }
     // 樹莓派透過 STATE 提供的本局失誤次數。
     public int StrikeCount { get; private set; }
+    // STATE 的已解除模組位元（PROTOCOL 4.3），給音效判斷「剛解開一個模組」。
+    public int SolvedMask => solvedMask;
+    // 倒數目前顯示的剩餘秒數；還沒收到 STATE 或斷線時是 -1。OVER 時伺服器停在結束那一刻的秒數。
+    public int SecondsLeft => displayedSeconds;
     // GAME_OVER 提供勝負與原因。尚未收到結果時，原因為 null。
     public bool RoundWon { get; private set; }
     public string RoundEndReason { get; private set; }

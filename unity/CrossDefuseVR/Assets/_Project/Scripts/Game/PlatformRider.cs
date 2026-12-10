@@ -16,6 +16,8 @@ public sealed class PlatformRider : MonoBehaviour
     private GravityProvider gravityProvider;
     private bool hasRoundPosition;
     private bool moving;
+    // 平台正在往下一格移動。音效用來播移動聲。
+    public bool IsMoving => moving;
     private Vector3 startPosition;
     private Vector3 targetPosition;
     private float elapsed;
