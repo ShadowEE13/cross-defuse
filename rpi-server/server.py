@@ -133,7 +133,7 @@ class Server:
         )
         mx = ser_cfg.get("max78000", {})
         if mx.get("enabled", False):
-            # 選做：MAX78000 還沒定要不要握手（PROTOCOL 待決定），先不握手
+            # MAX78000 語音控制平台 12/8 砍掉、未實作（範本 enabled: false）；保留接上去的位置，不握手
             self.serials[MAX78000] = SerialLink(
                 MAX78000, str(mx["port"]), int(mx.get("baudrate", 115200)), self.events,
                 handshake=False,

@@ -12,7 +12,7 @@
 
 - [ ] 簡報（`docs/slides.pdf`）
 - [ ] Demo 影片（`docs/demo.mp4`，或 Release 附件加 YouTube 連結）
-- [ ] 原始碼：`unity/`、`rpi-server/`、`arduino/`、`max78000/`
+- [ ] 原始碼：`unity/`、`rpi-server/`、`arduino/`、`hardware/enclosure/`（`max78000/` 未實作，只有說明）
 
 ## 選配（可以寫在 README 裡）
 
@@ -23,9 +23,10 @@
 ## 可重現性
 
 - [ ] 在一台沒裝過專案的電腦上，從 `git clone` 開始照 README 完整跑一次
-- [ ] 所有文件中的待填項目都已填完（可用 `git grep -n TODO` 搜尋）
-- [ ] Unity、VR SDK、MSDK、Arduino library、Python 的版本都有寫
-- [ ] `config.example.yaml` 和實際使用的設定項目一致
+- [ ] 所有文件中的待填項目都已填完（可用 `git grep -n TODO -- ':!docs/dev-log'` 搜尋；開發日誌裡的舊待辦不用改）
+- [ ] Unity、VR SDK、Arduino board package 與 library、Python 的版本都有寫
+- [ ] `config.example.yaml` 和實際使用的設定項目一致（demo：`features.morse: false`、`features.finale: true`）
+- [ ] Unity 第一次打開專案不會停在範本場景；照 README 開 `Main.unity` 按 Play 能跑
 
 ## Git
 

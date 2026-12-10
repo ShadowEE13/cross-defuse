@@ -39,6 +39,8 @@ public sealed class ServerCountdown : MonoBehaviour
     // 在 Inspector 填入樹莓派的 IPv4。127.0.0.1 供同一台電腦上的伺服器測試。
     // [SerializeField] 讓 Unity 儲存這個 private 欄位，並在 Inspector 裡顯示它。
     [SerializeField] private string serverAddress = "127.0.0.1";
+    // Android APK 直接走 Wi-Fi，使用聯測熱點上的樹莓派位址。
+    [SerializeField] private string questServerAddress = "172.20.10.14";
     // 存放場景中平台的 Transform 參考，可透過它讀取和修改平台位置。
     [SerializeField] private Transform movingPlatform;
     // Moving Platform 上的載人元件。沒有掛載時沿用原本的桌面平台移動。
@@ -90,6 +92,10 @@ public sealed class ServerCountdown : MonoBehaviour
     public int LeverPosition { get; private set; }
     // 樹莓派透過 STATE 提供的本局失誤次數。
     public int StrikeCount { get; private set; }
+    // STATE 的已解除模組位元（PROTOCOL 4.3），給音效判斷「剛解開一個模組」。
+    public int SolvedMask => solvedMask;
+    // 倒數目前顯示的剩餘秒數；還沒收到 STATE 或斷線時是 -1。OVER 時伺服器停在結束那一刻的秒數。
+    public int SecondsLeft => displayedSeconds;
     // GAME_OVER 提供勝負與原因。尚未收到結果時，原因為 null。
     public bool RoundWon { get; private set; }
     public string RoundEndReason { get; private set; }
@@ -146,7 +152,8 @@ public sealed class ServerCountdown : MonoBehaviour
 
         // TryParse 回傳是否轉換成功，out 把轉換後的 IP 存到 address。
         // 前面的 ! 反轉結果。解析失敗時，|| 會直接成立，右側就不會讀取 address.AddressFamily。
-        if (!IPAddress.TryParse(serverAddress, out IPAddress address) ||
+        string configuredAddress = Application.platform == RuntimePlatform.Android ? questServerAddress : serverAddress;
+        if (!IPAddress.TryParse(configuredAddress, out IPAddress address) ||
             address.AddressFamily != AddressFamily.InterNetwork)
         {
             Debug.LogError("Server Countdown needs an IPv4 address.", this);
@@ -180,6 +187,14 @@ public sealed class ServerCountdown : MonoBehaviour
         catch (SocketException exception)
         {
             ReportSocketError(exception);
+        }
+
+        // 超過一秒沒收到 STATE 就算斷線，倒數改回 --:--，不要停在最後收到的秒數讓人以為還在跑。
+        // 重新收到 STATE 時 displayedSeconds 是 -1，一定跟伺服器秒數不同，倒數會馬上寫回來。
+        if (!IsConnected && displayedSeconds != -1)
+        {
+            displayedSeconds = -1;
+            countdownText.text = "--:--";
         }
 
         if (ShouldSendHello(now))

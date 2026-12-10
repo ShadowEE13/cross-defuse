@@ -137,12 +137,12 @@
 #define TM1637_REFRESH_MS  2000 // 每隔多久把 4 位數全部重寫一次（電源軌掉電後 TM1637 會清空，不重寫的話沒變的位數一直是暗的）
 #endif
 // 同步鎖 SG90：刻度 0（0°）、刻度 9（180°）各送多寬的脈波（µs）。指針對不準刻度貼紙時照 arduino/README「SG90 校正」調；
-// 指針轉的方向相反就把兩個數字對調。預設是 Servo library 的 0° 和 180°
+// 指針轉的方向相反就把兩個數字對調。12/9 實機指針方向相反，已對調：刻度 0 用 2400（Servo library 的 180°）、刻度 9 用 544（0°）
 #ifndef SYNC_SERVO_US_0
-#define SYNC_SERVO_US_0    544
+#define SYNC_SERVO_US_0    2400
 #endif
 #ifndef SYNC_SERVO_US_9
-#define SYNC_SERVO_US_9    2400
+#define SYNC_SERVO_US_9    544
 #endif
 #ifndef SYNC_SERVO_HOLD_MS
 #define SYNC_SERVO_HOLD_MS 1000 // SG90 轉到位置後再送多久的脈波就停（停了指針靠齒輪摩擦停在原位、不嗡嗡叫）；0＝一直送

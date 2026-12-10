@@ -8,9 +8,9 @@ using UnityEngine.Rendering;
 // 門只在 SYNC 出現；同步鎖解開（DEFUSE）就當作門打開，讓出位置給拔線表。
 public sealed class SyncDial : MonoBehaviour
 {
-    // 刻度盤圓心相對 SyncLock（拉桿支點）的位置：往上 0.3 m、往前 0.9 m，拉桿在門的前面。
-    // 換算成平台中心是 (0, 1.4, 1.55)，站著和坐在電腦前的視角都看得到。
-    private static readonly Vector3 DialOffset = new Vector3(0f, 0.3f, 0.9f);
+    // 刻度盤圓心相對 SyncLock（拉桿支點）的位置：往上 0.55 m、往前 0.9 m，拉桿在門的前面。
+    // 換算成平台中心是 (0, 1.5, 1.55)。SyncLock 降低後把門抬高，刻度 0～9 高過拉桿頂端，看刻度時拉桿不會擋住。
+    private static readonly Vector3 DialOffset = new Vector3(0f, 0.55f, 0.9f);
     private const int Steps = 9;
     private const float DegreesPerStep = 20f;
     private const float TickRadius = 0.29f;
@@ -59,9 +59,12 @@ public sealed class SyncDial : MonoBehaviour
         door.transform.localPosition = DialOffset;
         Transform root = door.transform;
 
-        // 深色門板，跟牆上線索的底板同色，白字和刻度比較清楚。區域座標的原點是刻度盤圓心。
-        CreateBlock("Door Panel", root, new Vector3(0f, 0.22f, 0.03f), Quaternion.identity,
+        // 深色門板，跟牆上線索的底板一樣用很暗的拉絲金屬貼圖，白字和刻度比較清楚。區域座標的原點是刻度盤圓心。
+        Renderer panel = CreateBlock("Door Panel", root, new Vector3(0f, 0.22f, 0.03f), Quaternion.identity,
             new Vector3(0.96f, 0.74f, 0.02f), PanelColor);
+        Texture2D metal = RuntimeGeometryMaterial.Texture("board_metal");
+        if (metal != null)
+            RuntimeGeometryMaterial.Paint(panel, new MaterialPropertyBlock(), Color.white, metal);
 
         ticks = new Transform[Steps + 1];
         tickRenderers = new Renderer[Steps + 1];
@@ -176,6 +179,8 @@ public sealed class SyncDial : MonoBehaviour
         // 只用來顯示。關掉碰撞，才不會擋到控制器選取拉桿的射線。
         block.GetComponent<BoxCollider>().enabled = false;
         Renderer renderer = block.GetComponent<Renderer>();
+        // 刻度、指針、門板都不吃光（Unlit）：場景調暗、霧和燈光改變時，亮度和對比都跟現在一樣。
+        renderer.sharedMaterial = RuntimeGeometryMaterial.Unlit;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
         Paint(renderer, color);
@@ -185,8 +190,7 @@ public sealed class SyncDial : MonoBehaviour
     private void Paint(Renderer target, Color color)
     {
         // 所有方塊共用同一份材質，只用 MaterialPropertyBlock 改各自的底色。
-        paint.SetColor("_BaseColor", color);
-        target.SetPropertyBlock(paint);
+        RuntimeGeometryMaterial.Paint(target, paint, color);
     }
 
     private static TextMeshPro CreateLabel(string labelName, Transform parent, Vector3 localPosition, TMP_FontAsset font)

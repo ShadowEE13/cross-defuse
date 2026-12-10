@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: VRTutorialProjectSettings
   m_EditorClassIdentifier: 
   m_WelcomePage: {fileID: 11400000, guid: 3bf5c60804f704e11826afa05a7e2152, type: 2}
-  m_InitialScene: {fileID: 102900000, guid: 55daccc09a3b69647bbab145b54a3ab3, type: 3}
+  m_InitialScene: {fileID: 102900000, guid: e696918042134914292009b77eccd7b3, type: 3}
   m_InitialCameraSettings:
     m_CameraMode: 0
     m_FocusMode: 0
