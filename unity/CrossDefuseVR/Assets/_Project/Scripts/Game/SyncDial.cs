@@ -176,6 +176,7 @@ public sealed class SyncDial : MonoBehaviour
         // 只用來顯示。關掉碰撞，才不會擋到控制器選取拉桿的射線。
         block.GetComponent<BoxCollider>().enabled = false;
         Renderer renderer = block.GetComponent<Renderer>();
+        renderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
         Paint(renderer, color);

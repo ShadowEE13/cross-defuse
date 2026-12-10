@@ -109,6 +109,7 @@ public sealed class TrapField : MonoBehaviour
         body.transform.localScale = Vector3.one * (bodyRadius * 2f);
         body.GetComponent<SphereCollider>().enabled = false;
         Renderer bodyRenderer = body.GetComponent<Renderer>();
+        bodyRenderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
         var properties = new MaterialPropertyBlock();
         properties.SetColor("_BaseColor", bodyColor);
         bodyRenderer.SetPropertyBlock(properties);

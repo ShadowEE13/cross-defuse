@@ -32,6 +32,7 @@ public sealed class WorldRoundResult : MonoBehaviour
         Renderer renderer = background.GetComponent<Renderer>();
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
+        renderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
         var paint = new MaterialPropertyBlock();
         paint.SetColor("_BaseColor", new Color(0.025f, 0.04f, 0.065f));
         renderer.SetPropertyBlock(paint);

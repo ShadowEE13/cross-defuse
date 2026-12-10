@@ -74,6 +74,7 @@ public sealed class PuzzleClues : MonoBehaviour
         Renderer panelRenderer = panel.GetComponent<Renderer>();
         panelRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         panelRenderer.receiveShadows = false;
+        panelRenderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
         var properties = new MaterialPropertyBlock();
         properties.SetColor("_BaseColor", PanelColor);
         panelRenderer.SetPropertyBlock(properties);

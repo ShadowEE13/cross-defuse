@@ -96,6 +96,7 @@ public sealed class MapGrid : MonoBehaviour
     private void CreateTiles()
     {
         tiles = new Renderer[Size * Size];
+        Material tileMaterial = RuntimeGeometryMaterial.Shared;
 
         for (int index = 0; index < tiles.Length; index++)
         {
@@ -121,6 +122,7 @@ public sealed class MapGrid : MonoBehaviour
             // 格子只用來顯示地圖，沿用場景原有的地板碰撞。
             tile.GetComponent<BoxCollider>().enabled = false;
             tiles[index] = tile.GetComponent<Renderer>();
+            tiles[index].sharedMaterial = tileMaterial;
         }
     }
 }
