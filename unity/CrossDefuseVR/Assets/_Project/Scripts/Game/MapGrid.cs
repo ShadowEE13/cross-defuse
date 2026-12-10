@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // 掛在 MapRoot 上。收到樹莓派的地圖資料後，在 MapRoot 底下建立格子。
 public sealed class MapGrid : MonoBehaviour
@@ -8,10 +10,26 @@ public sealed class MapGrid : MonoBehaviour
     // 相鄰格子中心的距離，讓 1.65 公尺寬的平台能放進 1.8 公尺的格子。
     internal const float CellSpacing = 1.8f;
     private const float TileWidth = CellSpacing - 0.04f;
+    // 每格頂面底下再接一塊往下延伸的石板，開局後地板隱藏時，格子看起來是懸在深淵上。
+    // 頂面高度和厚度都沒變（頂面在 0.02 m），平台位置和碰撞不受影響。
+    private const float SlabDepth = 0.4f;
+    private const float SlabWidth = CellSpacing - 0.1f;
+    private static readonly Color SlabColor = new Color(0.10f, 0.11f, 0.14f);
+    // 普通格用金屬板貼圖（unity/tools/generate_textures.py 的 tile_plate），不另外染色。
+    private static readonly Color TileTint = Color.white;
+    // 出口格不吃光，亮度在兩個綠色之間慢慢呼吸，暗的場景和遠處的霧裡也找得到。
+    private static readonly Color ExitDim = new Color(0.10f, 0.62f, 0.28f);
+    private static readonly Color ExitBright = new Color(0.40f, 1f, 0.58f);
+    private const float ExitPulseSeconds = 1.6f;
 
     // tiles[i] 存第 i 格的 Renderer，讓之後收到新地圖時能直接更新顏色。
     // 陣列索引跟 MAP 字串的字元順序相同：從左到右，再由上往下。
     private Renderer[] tiles;
+    // 64 塊石板合成的一個網格，只多一次繪製。
+    private Renderer slabs;
+    // 這局的出口格，LateUpdate 讓它們呼吸。
+    private readonly List<Renderer> exitTiles = new List<Renderer>();
+    private MaterialPropertyBlock exitPaint;
     // 這局的 64 個格子字元，讓線索能查到自己的位置。
     private string currentCells;
     private bool mapVisible;
@@ -20,6 +38,7 @@ public sealed class MapGrid : MonoBehaviour
     private void Awake()
     {
         trapField = GetComponent<TrapField>();
+        exitPaint = new MaterialPropertyBlock();
     }
 
     public void ShowMap(string cells, bool showImmediately)
@@ -45,18 +64,29 @@ public sealed class MapGrid : MonoBehaviour
         if (tiles == null)
             CreateTiles();
 
-        // colors 存要套用到單一 Renderer 的材質屬性。每次只改它的底色，
+        // colors 存要套用到單一 Renderer 的材質屬性（底色、貼圖），
         // 再用 SetPropertyBlock 套到該格，讓所有格子可以共用同一份材質。
         var colors = new MaterialPropertyBlock();
+        Texture2D plate = RuntimeGeometryMaterial.Texture("tile_plate");
+        exitTiles.Clear();
         for (int index = 0; index < currentCells.Length; index++)
         {
-            // index 同時用來讀 MAP 字元和找對應的 Renderer。
-            // 條件 ? A : B 在條件成立時選 A，否則選 B。目前只有出口用綠色。
-            Color color = currentCells[index] == 'E' ? Color.green : Color.gray;
-            colors.SetColor("_BaseColor", color);
-            tiles[index].SetPropertyBlock(colors);
-            tiles[index].enabled = true;
+            // index 同時用來讀 MAP 字元和找對應的 Renderer。出口用不吃光的綠色，其他格用金屬板貼圖。
+            Renderer tile = tiles[index];
+            if (currentCells[index] == 'E')
+            {
+                tile.sharedMaterial = RuntimeGeometryMaterial.Unlit;
+                RuntimeGeometryMaterial.Paint(tile, colors, ExitBright);
+                exitTiles.Add(tile);
+            }
+            else
+            {
+                tile.sharedMaterial = RuntimeGeometryMaterial.Shared;
+                RuntimeGeometryMaterial.Paint(tile, colors, TileTint, plate);
+            }
+            tile.enabled = true;
         }
+        slabs.enabled = true;
 
         if (trapField != null)
             trapField.ShowMap(currentCells);
@@ -72,9 +102,23 @@ public sealed class MapGrid : MonoBehaviour
         {
             foreach (Renderer tile in tiles)
                 tile.enabled = false;
+            slabs.enabled = false;
         }
+        exitTiles.Clear();
         if (trapField != null)
             trapField.ClearMap();
+    }
+
+    private void LateUpdate()
+    {
+        if (!mapVisible || exitTiles.Count == 0)
+            return;
+
+        // 0～1 的正弦波，週期 ExitPulseSeconds。
+        float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (2f * Mathf.PI / ExitPulseSeconds));
+        exitPaint.SetColor("_BaseColor", Color.Lerp(ExitDim, ExitBright, wave));
+        foreach (Renderer tile in exitTiles)
+            tile.SetPropertyBlock(exitPaint);
     }
 
     public bool TryGetCellCenter(char symbol, out Vector3 center)
@@ -116,13 +160,46 @@ public sealed class MapGrid : MonoBehaviour
             tile.transform.localPosition = CellLocalPosition(x, y, 0.01f);
 
             // 格子之間留 0.04 公尺的縫，方便看出格線。
-            // 方塊厚 0.02，中心在 Y = 0.01，所以底面剛好貼地。
+            // 方塊厚 0.02，中心在 Y = 0.01，所以底面剛好貼地；底下的石板由 CreateSlabs 補上。
             tile.transform.localScale = new Vector3(TileWidth, 0.02f, TileWidth);
 
             // 格子只用來顯示地圖，沿用場景原有的地板碰撞。
             tile.GetComponent<BoxCollider>().enabled = false;
             tiles[index] = tile.GetComponent<Renderer>();
             tiles[index].sharedMaterial = tileMaterial;
+            tiles[index].shadowCastingMode = ShadowCastingMode.Off;
         }
+
+        CreateSlabs();
+    }
+
+    private void CreateSlabs()
+    {
+        // 借內建 Cube 的網格，把 64 塊石板合成一個網格。石板頂面貼在格子頂面下方（Y = 0），往下 SlabDepth。
+        GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Mesh cubeMesh = cube.GetComponent<MeshFilter>().sharedMesh;
+        var parts = new CombineInstance[Size * Size];
+        var slabSize = new Vector3(SlabWidth, SlabDepth, SlabWidth);
+        for (int index = 0; index < parts.Length; index++)
+        {
+            Vector3 center = CellLocalPosition(index % Size, index / Size, -SlabDepth / 2f);
+            parts[index] = new CombineInstance
+            {
+                mesh = cubeMesh,
+                transform = Matrix4x4.TRS(center, Quaternion.identity, slabSize)
+            };
+        }
+        Destroy(cube);
+
+        var mesh = new Mesh { name = "Tile Slabs" };
+        mesh.CombineMeshes(parts, true, true);
+        var slabObject = new GameObject("Tile Slabs", typeof(MeshFilter), typeof(MeshRenderer));
+        slabObject.transform.SetParent(transform, false);
+        slabObject.GetComponent<MeshFilter>().sharedMesh = mesh;
+        slabs = slabObject.GetComponent<MeshRenderer>();
+        slabs.sharedMaterial = RuntimeGeometryMaterial.Shared;
+        slabs.shadowCastingMode = ShadowCastingMode.Off;
+        RuntimeGeometryMaterial.Paint(slabs, new MaterialPropertyBlock(), SlabColor);
+        slabs.enabled = false;
     }
 }

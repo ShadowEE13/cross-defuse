@@ -74,10 +74,12 @@ public sealed class PuzzleClues : MonoBehaviour
         Renderer panelRenderer = panel.GetComponent<Renderer>();
         panelRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         panelRenderer.receiveShadows = false;
-        panelRenderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
-        var properties = new MaterialPropertyBlock();
-        properties.SetColor("_BaseColor", PanelColor);
-        panelRenderer.SetPropertyBlock(properties);
+        // 底板不吃光（Unlit），用很暗的拉絲金屬貼圖，像釘在牆上的金屬牌；場景調暗時對比也不變。
+        // 讀不到貼圖時維持原本的深色純色。
+        panelRenderer.sharedMaterial = RuntimeGeometryMaterial.Unlit;
+        Texture2D metal = RuntimeGeometryMaterial.Texture("board_metal");
+        RuntimeGeometryMaterial.Paint(panelRenderer, new MaterialPropertyBlock(),
+            metal != null ? Color.white : PanelColor, metal);
     }
 
     private void LateUpdate()

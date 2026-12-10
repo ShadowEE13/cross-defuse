@@ -59,9 +59,12 @@ public sealed class SyncDial : MonoBehaviour
         door.transform.localPosition = DialOffset;
         Transform root = door.transform;
 
-        // 深色門板，跟牆上線索的底板同色，白字和刻度比較清楚。區域座標的原點是刻度盤圓心。
-        CreateBlock("Door Panel", root, new Vector3(0f, 0.22f, 0.03f), Quaternion.identity,
+        // 深色門板，跟牆上線索的底板一樣用很暗的拉絲金屬貼圖，白字和刻度比較清楚。區域座標的原點是刻度盤圓心。
+        Renderer panel = CreateBlock("Door Panel", root, new Vector3(0f, 0.22f, 0.03f), Quaternion.identity,
             new Vector3(0.96f, 0.74f, 0.02f), PanelColor);
+        Texture2D metal = RuntimeGeometryMaterial.Texture("board_metal");
+        if (metal != null)
+            RuntimeGeometryMaterial.Paint(panel, new MaterialPropertyBlock(), Color.white, metal);
 
         ticks = new Transform[Steps + 1];
         tickRenderers = new Renderer[Steps + 1];
@@ -176,7 +179,8 @@ public sealed class SyncDial : MonoBehaviour
         // 只用來顯示。關掉碰撞，才不會擋到控制器選取拉桿的射線。
         block.GetComponent<BoxCollider>().enabled = false;
         Renderer renderer = block.GetComponent<Renderer>();
-        renderer.sharedMaterial = RuntimeGeometryMaterial.Shared;
+        // 刻度、指針、門板都不吃光（Unlit）：場景調暗、霧和燈光改變時，亮度和對比都跟現在一樣。
+        renderer.sharedMaterial = RuntimeGeometryMaterial.Unlit;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false;
         Paint(renderer, color);
@@ -186,8 +190,7 @@ public sealed class SyncDial : MonoBehaviour
     private void Paint(Renderer target, Color color)
     {
         // 所有方塊共用同一份材質，只用 MaterialPropertyBlock 改各自的底色。
-        paint.SetColor("_BaseColor", color);
-        target.SetPropertyBlock(paint);
+        RuntimeGeometryMaterial.Paint(target, paint, color);
     }
 
     private static TextMeshPro CreateLabel(string labelName, Transform parent, Vector3 localPosition, TMP_FontAsset font)
