@@ -7,8 +7,9 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 // 門上的 0～9 刻度盤（SyncDial）也在這裡建立，跟著 SyncLock 一起移動。
 public sealed class VrSyncLever : MonoBehaviour
 {
-    // 由平台中心量起，將鎖先放在出口平台前方的手部高度。
-    private static readonly Vector3 LockOffset = new Vector3(0f, 1.1f, 0.65f);
+    // 由平台中心量起，將鎖放在出口平台前方的手部高度。
+    // 高度從 1.1 降到 0.95，讓拉桿（含底座）低於看刻度盤的視線；坐著玩、眼睛比較低時也不會擋到 0～2。
+    private static readonly Vector3 LockOffset = new Vector3(0f, 0.95f, 0.65f);
     private const float MinAngle = -70f;
     private const float MaxAngle = 70f;
     // 出口拉桿從直立往玩家倒下的最大角度。拉到 ServerCountdown 的門檻（90%，約 63°）就算拉下。
@@ -68,8 +69,9 @@ public sealed class VrSyncLever : MonoBehaviour
         bool syncing = stage == "SYNC";
         // UNLOCK、FINAL 時當出口拉桿。FINAL 代表伺服器已收到拉下，畫成拉到底。
         bool exitLever = stage == "UNLOCK" || stage == "FINAL";
-        // 底座和把手在同步、拔線和結尾階段一起顯示。只有 SYNC 或 UNLOCK 可以操作把手。
-        bool visible = syncing || stage == "DEFUSE" || exitLever;
+        // 底座和把手在同步和結尾階段一起顯示。只有 SYNC 或 UNLOCK 可以操作把手。
+        // DEFUSE 時先收起來，不然直立的拉桿會擋在拔線規則牌前面；UNLOCK 再出現當出口拉桿。
+        bool visible = syncing || exitLever;
         if (leverPivot.gameObject.activeSelf != visible)
             leverPivot.gameObject.SetActive(visible);
         if (leverBase != null && leverBase.activeSelf != visible)

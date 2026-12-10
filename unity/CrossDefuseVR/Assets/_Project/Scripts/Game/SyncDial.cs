@@ -8,9 +8,9 @@ using UnityEngine.Rendering;
 // 門只在 SYNC 出現；同步鎖解開（DEFUSE）就當作門打開，讓出位置給拔線表。
 public sealed class SyncDial : MonoBehaviour
 {
-    // 刻度盤圓心相對 SyncLock（拉桿支點）的位置：往上 0.3 m、往前 0.9 m，拉桿在門的前面。
-    // 換算成平台中心是 (0, 1.4, 1.55)，站著和坐在電腦前的視角都看得到。
-    private static readonly Vector3 DialOffset = new Vector3(0f, 0.3f, 0.9f);
+    // 刻度盤圓心相對 SyncLock（拉桿支點）的位置：往上 0.55 m、往前 0.9 m，拉桿在門的前面。
+    // 換算成平台中心是 (0, 1.5, 1.55)。SyncLock 降低後把門抬高，刻度 0～9 高過拉桿頂端，看刻度時拉桿不會擋住。
+    private static readonly Vector3 DialOffset = new Vector3(0f, 0.55f, 0.9f);
     private const int Steps = 9;
     private const float DegreesPerStep = 20f;
     private const float TickRadius = 0.29f;
