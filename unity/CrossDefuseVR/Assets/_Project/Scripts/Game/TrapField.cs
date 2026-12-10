@@ -27,6 +27,12 @@ public sealed class TrapField : MonoBehaviour
     [SerializeField, Min(0f), Tooltip("球繞自身 Y 軸旋轉的速度，單位為度／秒。")]
     private float spinDegreesPerSecond = 80f;
 
+    [Header("Visibility")]
+    [SerializeField, Range(0, MapGrid.Size - 1), Tooltip("VR 玩家看得到幾格內的尖刺球：以平台所在格為中心，上下左右各幾格（2＝周圍 5×5）。只影響畫面，碰撞照舊。")]
+    private int visibleRange = 2;
+    [SerializeField, Min(0.01f), Tooltip("尖刺球進出視野時放大、縮小的秒數。")]
+    private float fadeSeconds = 0.35f;
+
     [Header("Appearance")]
     [SerializeField, Range(0.05f, 0.4f), Tooltip("球身的半徑，單位為公尺。")]
     private float bodyRadius = 0.14f;
@@ -56,8 +62,18 @@ public sealed class TrapField : MonoBehaviour
         Vector3.up, Vector3.down, Vector3.left, Vector3.right, Vector3.forward, Vector3.back
     };
 
-    // 每顆球保留原本那一格的中心位置。晃動時從中心算偏移，避免累加後飄出格子。
-    private readonly List<(Transform visual, Vector3 center)> traps = new();
+    // 每顆球保留原本那一格的中心位置和格子座標。晃動時從中心算偏移，避免累加後飄出格子。
+    // shown 是目前顯示的程度（0 隱藏～1 完整），進出視野時用它放大縮小。
+    private sealed class Trap
+    {
+        public Transform visual;
+        public Vector3 center;
+        public int x;
+        public int y;
+        public float shown;
+    }
+
+    private readonly List<Trap> traps = new();
     private Mesh spikeMesh;
     private float trapRadius;
     private float motionPhase;
@@ -80,7 +96,10 @@ public sealed class TrapField : MonoBehaviour
             Vector3 center = MapGrid.CellLocalPosition(x, y, 0f);
             GameObject trap = CreateTrap(x, y);
             trap.transform.localPosition = center + Vector3.up * centerHeight;
-            traps.Add((trap.transform, center));
+            // 先藏起來，由 Update 依平台位置決定要不要長出來，避免第一幀整張地圖的球都閃一下。
+            trap.transform.localScale = Vector3.zero;
+            trap.SetActive(false);
+            traps.Add(new Trap { visual = trap.transform, center = center, x = x, y = y, shown = 0f });
         }
     }
 
@@ -196,6 +215,50 @@ public sealed class TrapField : MonoBehaviour
             trap.visual.localPosition = trap.center + horizontalOffset + Vector3.up * height;
             trap.visual.localRotation = Quaternion.Euler(0f, spinAngle, 0f);
         }
+
+        UpdateVisibility(delta);
+    }
+
+    private void UpdateVisibility(float delta)
+    {
+        // 遊戲中只顯示平台周圍的球；一局結束（OVER）全部顯示，讓玩家看整張地圖。
+        // 只改畫面：球的位置照常更新，LateUpdate 的碰撞也照常判斷（範圍外的球本來就撞不到平台上的玩家）。
+        string stage = server != null ? server.Stage : null;
+        bool showAll = stage == "OVER" || platformRider == null;
+        bool roundActive = stage != null && stage != "IDLE" && stage != "OVER";
+        int platformX = 0;
+        int platformY = 0;
+        bool hasPlatformCell = roundActive && platformRider != null &&
+                               TryGetCell(transform.InverseTransformPoint(platformRider.transform.position),
+                                   out platformX, out platformY);
+
+        float step = delta / Mathf.Max(0.01f, fadeSeconds);
+        foreach (Trap trap in traps)
+        {
+            bool visible = showAll ||
+                           (hasPlatformCell &&
+                            Mathf.Abs(trap.x - platformX) <= visibleRange &&
+                            Mathf.Abs(trap.y - platformY) <= visibleRange);
+            float target = visible ? 1f : 0f;
+            if (Mathf.Approximately(trap.shown, target) && trap.visual.gameObject.activeSelf == visible)
+                continue;
+
+            trap.shown = Mathf.MoveTowards(trap.shown, target, step);
+            // 用大小做淡入淡出：材質是不透明的，改透明度要換材質，縮放比較簡單也不影響碰撞。
+            trap.visual.localScale = Vector3.one * Mathf.SmoothStep(0f, 1f, trap.shown);
+            bool active = trap.shown > 0f;
+            if (trap.visual.gameObject.activeSelf != active)
+                trap.visual.gameObject.SetActive(active);
+        }
+    }
+
+    // 把 MapRoot 區域座標換回地圖格子，是 MapGrid.CellLocalPosition 的反過來：
+    // x = 欄（0～7，左到右），y = 列（0 在最上面、離起點最遠）。超出地圖就回傳 false。
+    private static bool TryGetCell(Vector3 localPosition, out int x, out int y)
+    {
+        x = Mathf.RoundToInt(localPosition.x / MapGrid.CellSpacing + (MapGrid.Size - 1) / 2f);
+        y = Mathf.RoundToInt(MapGrid.Size - 1 - (localPosition.z - 2f) / MapGrid.CellSpacing);
+        return x >= 0 && x < MapGrid.Size && y >= 0 && y < MapGrid.Size;
     }
 
     private void LateUpdate()
