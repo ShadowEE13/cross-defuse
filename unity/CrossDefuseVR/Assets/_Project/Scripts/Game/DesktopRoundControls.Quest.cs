@@ -193,6 +193,8 @@ public sealed partial class DesktopRoundControls
         var button = item.GetComponent<Button>();
         button.targetGraphic = image;
         button.navigation = new Navigation { mode = Navigation.Mode.None };
+        // 先播點擊聲（GameFeedback，美術包 ②），再執行按鈕的動作。
+        button.onClick.AddListener(GameFeedback.PlayClick);
         button.onClick.AddListener(action);
         AddQuestLabel(rect, caption, Vector2.zero, rect.sizeDelta, 26f).text = caption;
         return button;
