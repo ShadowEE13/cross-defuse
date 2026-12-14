@@ -266,10 +266,11 @@ Mega 到手前，可以用 [arduino/wokwi](../arduino/wokwi/README.md) 在模擬
 
 | 模組 | 照片 |
 |---|---|
+| 整機（12/14 組到正式底板） | [俯視](images/overview.jpg)、[側面](images/overview-side.jpg) |
 | ② 地圖 | [正面](images/panel-2-front.jpg)、[背面](images/panel-2-back.jpg) |
 | ③ 按鈕 | [正面](images/panel-3-front.jpg)、[背面](images/panel-3-back.jpg) |
 | ④ 同步鎖 | [正面](images/panel-4-front.jpg)、[背面](images/panel-4-back.jpg) |
 | ⑤ 鑰匙盒 | [上蓋](images/keybox-closed.jpg)、[打開](images/keybox-open.jpg)、[鎖住](images/keybox-locked.jpg)、[解鎖](images/keybox-unlocked.jpg)、[盒底](images/keybox-bottom.jpg) |
 | 底板＋電子托盤 | [底板](images/base-tray.jpg) |
 
-![② 地圖正面](images/panel-2-front.jpg)
+![組裝完成的炸彈盒：② 地圖、③ 按鈕、④ 同步鎖、① 主面板、⑤ 鑰匙盒](images/overview.jpg)

@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| Demo 影片 | [docs/demo.mp4](docs/demo.mp4)（左：實體炸彈盒，右：VR 頭盔畫面，同一局） |
+| Demo 影片 | [docs/demo-escape-room.mp4](docs/demo-escape-room.mp4)：密室版完整一局（12/14，Quest 3S 頭盔畫面，單人切換透視操作實體炸彈盒，2 分 12 秒）<br>[docs/demo.mp4](docs/demo.mp4)：12/10 舊場景版（左：實體炸彈盒，右：VR 頭盔畫面，同一局）<br>[docs/pi-boot.mp4](docs/pi-boot.mp4)：插電開機，約 2 分鐘倒數顯示 05:00 就能開局 |
 | 期末簡報 | [docs/slides.pdf](docs/slides.pdf) |
 | 測試紀錄 | [docs/test-log.md](docs/test-log.md) |
 | 定稿報告 | [docs/final-report.pdf](docs/final-report.pdf)（11/26，原始稿 [docs/final-report.md](docs/final-report.md)；之後的設計改變寫在這份 README 和簡報） |
@@ -180,7 +180,7 @@ INFO    io     pc 位址設為 172.20.10.x:5006
 INFO    game   PC 已連上
 ```
 
-- **demo 時用開機自動啟動**：照 rpi-server/README「正式部署：開機自動啟動（systemd）」設定一次後，先開熱點、再接電，不用 SSH 就能玩。
+- **demo 時用開機自動啟動**：照 rpi-server/README「正式部署：開機自動啟動（systemd）」設定一次後，先開熱點、再接電，不用 SSH 就能玩。插電後約 2 分鐘，主面板倒數顯示 `05:00` 就能開局（[開機影片](docs/pi-boot.mp4)）。
 - **不接硬體也能跑**：伺服器只用 Python、不碰 GPIO，可以直接在 PC 上執行，用 `tools/fake_arduino.py`、`tools/fake_unity.py` 代替 Arduino 和 Unity（見 rpi-server/README「在 PC（Windows）上執行」）。
 
 ### 4. 啟動 VR 端

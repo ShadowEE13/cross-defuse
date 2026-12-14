@@ -6,6 +6,8 @@
 | `final-report.pdf` | 定稿報告（原始稿 `final-report.md`） | 11/26 |
 | `slides.pdf` | 期末簡報（可另附 `slides.pptx` 原始檔） | 12/14 18:00 |
 | `demo.mp4` | Demo 影片（建議 50 MB 以下） | 12/14 18:00 |
+| `demo-escape-room.mp4` | 密室版 demo（12/14 繳交後補上，頭盔畫面） | — |
+| `pi-boot.mp4` | 炸彈盒插電開機到可以開局（12/14 繳交後補上） | — |
 | `test-log.md` | 整合測試紀錄（選用） | — |
 | `images/` | 報告與 README 用的圖片 | — |
 | `dev-log/` | 開發日誌，一天一份 `YYYY-MM-DD.md`；平常寫在 `docs/dev-log` 分支，每週日開一次 PR 合併 | 每週日 |
