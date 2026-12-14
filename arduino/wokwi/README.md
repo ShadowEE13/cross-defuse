@@ -1,10 +1,10 @@
 # arduino/wokwi/：用 Wokwi 模擬整個炸彈盒
 
-Mega 到手之前，可以先在 [Wokwi](https://wokwi.com) 模擬器上用 Mega 2560 跑韌體：所有面板元件都接好了，腳位和 `bomb_firmware/pins.h` 的 Mega 那組一樣。
+不用實體零件，也可以在 [Wokwi](https://wokwi.com) 模擬器上用 Mega 2560 跑韌體：所有面板元件都接好了，腳位和 `bomb_firmware/pins.h` 的 Mega 那組一樣。
 
 | 檔案 | 用途 |
 |---|---|
-| `diagram.json` | 接線圖：Mega＋點矩陣、TM1637、LCD、失誤燈×3、方向鈕×4、大按鈕＋RGB、摩斯 LED／旋鈕／送出鈕、同步鎖旋鈕＋SG90、蜂鳴器、拔線×5、結尾的開蓋伺服馬達＋拆彈按鈕 |
+| `diagram.json` | 接線圖：Mega＋點矩陣、TM1637、LCD、失誤燈×3、方向鈕×4、大按鈕＋RGB、摩斯 LED／旋鈕／送出鈕（摩斯碼未實作，這三個只是保留接線、沒有程式控制）、同步鎖旋鈕＋SG90、蜂鳴器、拔線×5、結尾的鑰匙盒門鎖伺服馬達（`servo_keybox`）＋拆彈鑰匙開關（滑動開關 `key_final`） |
 | `libraries.txt` | 網頁版要裝的 library |
 | `wokwi.toml` | VS Code 的 Wokwi 擴充功能用，指向 Arduino IDE 匯出的 .hex／.elf |
 
@@ -29,9 +29,9 @@ Mega 到手之前，可以先在 [Wokwi](https://wokwi.com) 模擬器上用 Mega
 |---|---|
 | 方向鈕 | 點按鈕，或鍵盤方向鍵 |
 | 大按鈕 | 點按鈕，或空白鍵（按住不放＝長按） |
-| 摩斯送出鈕 | 點按鈕，或 Enter |
-| 拆彈按鈕（結尾） | 點紅色 DEFUSE 按鈕，或 F 鍵 |
-| 摩斯旋鈕、同步鎖旋鈕 | 點旋鈕後拖曳 |
+| 摩斯送出鈕 | 未實作，按了沒反應 |
+| 拆彈鑰匙開關（結尾） | 滑動開關 `key_final`：撥到 1 號腳那一邊＝ON（接 GND）、另一邊＝OFF。方向相反就把 diagram.json 的 `key_final:1` 改成 `key_final:3` |
+| 同步鎖旋鈕（`pot_sync`） | 點旋鈕後拖曳（`pot_morse` 未實作，轉了沒反應） |
 | 拔線 | 5 個滑動開關由左到右是紅、黃、綠、藍、白。中間腳接 Arduino、1 號腳接 GND：撥到 1 號腳那一邊＝線插著，撥到另一邊＝拔掉。如果方向剛好相反，把 diagram.json 裡 `wireN:1` 改成 `wireN:3` |
 
 ## 同步鎖（④）在 Wokwi 上試

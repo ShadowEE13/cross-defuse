@@ -7,16 +7,17 @@
 所以可以直接用 pytest 測，也能在 PC 上跑。時間一律用 time.monotonic() 的秒數，
 由呼叫端傳進來（測試時可以直接給假的時間）。
 
-開發順序（見 claude/Cross-Defuse-樹莓派-開發規劃.md）：
+開發順序（各步驟對應的分支和 PR 見 rpi-server/README.md「開發順序」）：
   ① 握手
   ② 倒數、STATE、STRIKE、seq 去重與 ACK、GAME_OVER、HELLO 後補送
   v0.4 Unity 的 START／RESET、seq 新規則、尖刺球 FAIL,TRAP＋冷卻、LEVER／POT 快取清除
   ③ 隨機地圖（mapgen）、MAP／POS、DIR 移動平台
   ⑤a 出題（puzzles：CFG,SERIAL／BUTTON／MORSE／SYNC／WIRES）、進 SYNC 的三個條件
   ④ 同步鎖：POT／LEVER 轉送與重送、對準維持 1.5 秒 → STAGE,DEFUSE
-  ⑤ 拔線（SOLVED／FAIL,WIRES）、結尾（features.finale：UNLOCK、FINAL）、勝利（這一版）
+  ⑤ 拔線（SOLVED／FAIL,WIRES）、結尾（features.finale：UNLOCK、FINAL）、勝利
+  v0.5 Arduino 卡住的探測在 links.py，這裡不用改
 
-協定以 protocol/PROTOCOL.md（v0.4）為準，各段註解標了對應的節。
+協定以 protocol/PROTOCOL.md（v0.5）為準，各段註解標了對應的節。
 """
 
 from __future__ import annotations
@@ -81,11 +82,11 @@ class GameConfig:
     max_strikes: int = 3
     state_interval_ms: int = 200          # 對 PC 送 STATE 的週期
     arduino_state_interval_ms: int = 1000  # 對 Arduino 送 STATE 的週期
-    morse: bool = True                     # features.morse：12/3 砍摩斯碼時設 false
+    morse: bool = False                    # features.morse：12/8 砍摩斯碼，Arduino 沒有這個模組；沒寫也當 false
     finale: bool = False                   # features.finale：拔對線後進結尾（UNLOCK、FINAL）；false 直接贏
     trap_cooldown_ms: int = 2000           # trap.cooldown_ms：FAIL,TRAP 算失誤後多久內不再算（4.5）
     move_time_ms: int = 1000               # game.move_time_ms：平台移一格要多久，這段時間內忽略新的方向（4.5）
-    platform_input: str = "buttons"        # features.platform_input：buttons（DIR）或 voice（KW，選做）
+    platform_input: str = "buttons"        # features.platform_input：buttons（DIR）；voice（MAX78000 語音 KW）未實作
     sync_tolerance_steps: float = 0.5      # sync.tolerance_steps：同步鎖目標 ± 幾格（刻度 0–9）算對準（4.6）
     sync_hold_ms: int = 1500               # sync.hold_ms：兩邊要一起對準維持多久（4.6）
     seed: int | None = None                # --seed：固定地圖的亂數種子（同一個種子、同樣的開局順序＝同樣的地圖）
@@ -107,7 +108,7 @@ class GameConfig:
             max_strikes=int(g.get("max_strikes", 3)),
             state_interval_ms=int(g.get("state_interval_ms", 200)),
             arduino_state_interval_ms=int(g.get("arduino_state_interval_ms", 1000)),
-            morse=bool(f.get("morse", True)),
+            morse=bool(f.get("morse", False)),  # 漏寫時開著會送 MODULES,15，永遠進不了 SYNC
             finale=bool(f.get("finale", False)),
             trap_cooldown_ms=int(t.get("cooldown_ms", 2000)),
             move_time_ms=int(g.get("move_time_ms", 1000)),
@@ -132,7 +133,7 @@ class SeqTracker:
 
     重複收到同一個 seq 時只回 ACK、不重複計算（UDP 重送、或封包重複送達時）。
     每個來源只留最近 keep 個：Arduino 的 seq 是 uint16，繞回後舊編號會再出現。
-    v0.4：開新局不清；Arduino 的紀錄在收到 Arduino 的 HELLO（或重新開埠）時清，
+    開新局不清；Arduino 的紀錄在收到 Arduino 的 HELLO（或重新開埠）時清，
     PC 的紀錄不清（Unity 的 seq 從啟動時的 Unix 毫秒開始，只增不減）。
     """
 
@@ -169,7 +170,7 @@ class Game:
         # 跨局保留，RESET 也不清
         self.start_seq: int | None = None
         # 同步鎖的快取（PROTOCOL 4.6）：上次轉送給 Arduino 的 LEVER、最新的 POT。
-        # 轉送在 ④ 才做；清除的時機先照 v0.4 放好：Arduino 的 HELLO、開新局、RESET
+        # 清除的時機：Arduino 的 HELLO（或重新開埠）、開新局、RESET
         self.last_lever_sent: int | None = None
         self.latest_pot: int | None = None
         self._next_state = {PC: 0.0, ARDUINO: 0.0}
@@ -261,8 +262,8 @@ class Game:
         if cmd == "DIR":
             return out + self._on_dir(source, msg, now)
         if cmd == "KW":
-            # 選做（feature/rpi-kws）：platform_input 是 voice 時，信心值過門檻的 KW 當成方向輸入
-            log.debug("（選做，還沒實作）%s：%s", source, msg)
+            # MAX78000 語音控制平台（PROTOCOL 4.5 的 KW）12/8 砍掉、未實作：收到只記 log
+            log.debug("（KW 未實作，忽略）%s：%s", source, msg)
             return out
 
         if cmd == "POT":
@@ -432,7 +433,7 @@ class Game:
         if not self.cfg.finale:
             # 3.1：結尾關掉時拔對線直接贏，倒數停在這一刻
             return self._game_over("WIN", "DEFUSED", now)
-        return self._enter(UNLOCK, "VR 拉桿解鎖", now)
+        return self._enter(UNLOCK, "等 VR 拉下出口拉桿", now)
 
     def _on_finale_step(self, name: str, now: float) -> list[Outbound]:
         """結尾（PROTOCOL 3.1、4.4）：SOLVED,UNLOCK（PC，VR 拉下拉桿）只在 UNLOCK 算 → FINAL；
@@ -443,7 +444,7 @@ class Game:
             log.info("SOLVED,%s 只在 %s 算（現在 %s），忽略", name, need, self.stage)
             return []
         if name == "UNLOCK":
-            return self._enter(FINAL, "Arduino 開蓋、等鑰匙轉到 ON", now)
+            return self._enter(FINAL, "Arduino 解鎖鑰匙盒、等拆彈鑰匙轉到 ON", now)
         log.info("拆彈鑰匙轉到 ON")
         return self._game_over("WIN", "DEFUSED", now)
 
@@ -571,8 +572,8 @@ class Game:
         return self._move(direction, now)
 
     def _move(self, direction: str, now: float) -> list[Outbound]:
-        """方向鈕和語音（選做）共用：只在 EXPLORE；平台還在移動就忽略；撞牆不動、不送任何訊息；
-        移動了就送 POS 給 PC 和 Arduino。尖刺球格跟一般格子一樣（v0.4）。"""
+        """移動平台：只在 EXPLORE；平台還在移動就忽略；撞牆不動、不送任何訊息；
+        移動了就送 POS 給 PC 和 Arduino。尖刺球格跟一般格子一樣（PROTOCOL 4.5）。"""
         if self.stage != EXPLORE or self.gmap is None:
             log.debug("%s 不在 EXPLORE（現在 %s），忽略", direction, self.stage)
             return []
@@ -592,7 +593,7 @@ class Game:
 
     @property
     def platform_moving(self) -> bool:
-        """平台還在移動中（⑤ 判斷進 SYNC 用；以最後一次 tick／事件的時間為準）。"""
+        """平台還在移動中（判斷進 SYNC 用；以最後一次 tick／事件的時間為準）。"""
         return self._last_tick is not None and self._last_tick < self.move_until
 
     def _pos_line(self) -> str:
@@ -645,14 +646,14 @@ class Game:
     def _start(self, now: float) -> list[Outbound]:
         self._reset_round()  # 失誤、solved_mask、平台、尖刺球冷卻……都重來
         self._clear_sync_cache()
-        # v0.4：開新局不清 seq 紀錄（上一局晚到或重送的事件才認得出來）
+        # 開新局不清 seq 紀錄（PROTOCOL 4.4：上一局晚到或重送的事件才認得出來）
         self.stage = EXPLORE
         self._last_tick = now
         # 隨機地圖（PROTOCOL 4.2）：線索 1 按鈕、2 摩斯碼；砍掉摩斯碼時只放 1 個線索
         self.gmap = mapgen.generate(self.rng, n_clues=2 if self.cfg.morse else 1)
         self.pos = self.gmap.start
         self.move_until = now
-        # 出題（manuals/puzzle-rules.md）：地圖之後才抽，--seed 時地圖跟 ③ 一樣
+        # 出題（manuals/puzzle-rules.md）：地圖之後才抽，同一個 --seed 的地圖不受出題影響
         self.puzzle = puzzles.generate(self.rng)
         # 開局資料（PROTOCOL 4.2）：MODULES → CFG,SERIAL → 各啟用模組的 CFG → MAP → POS
         self.setup_lines = [format_msg("MODULES", self.cfg.enabled_mask)]

@@ -1,11 +1,12 @@
-"""每局出題：炸彈序號與各模組的答案（manuals/puzzle-rules.md；PROTOCOL v0.4 4.2）。
+"""每局出題：炸彈序號與各模組的答案（manuals/puzzle-rules.md；PROTOCOL 4.2）。
 
 只有邏輯、不碰 I/O，可以直接用 pytest 測。規則表照 puzzle-rules.md 寫成下面的資料，
 改規則表時要一起改這裡、PROTOCOL 和 Unity 牆上的線索。
 
     序號      0000–9999 隨機（固定 4 個字元）。第一位決定按鈕短按／長按，最後一位決定拔哪條線
     按鈕      第一位奇數 TAP、偶數（含 0）HOLD；顏色隨機，數字查燈色表（TAP 也照樣送顏色和數字）
-    摩斯碼    8 個單字隨機選一個，送單字和旋鈕檔位（0–7）
+    摩斯碼    8 個單字隨機選一個，送單字和旋鈕檔位（0–7）。Arduino 沒做這個模組（12/8 砍掉），
+              features.morse 一定是 false，所以 demo 不會送；照規則表保留，測試照樣測
     同步鎖    旋鈕目標、拉桿目標各 1–8（避開兩端），兩個不一樣
     拔線      序號最後一位查拔線表，線號 1–5（紅、黃、綠、藍、白）
 """
@@ -15,10 +16,10 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-# ① 按鈕：燈條顏色 → 長按時要在倒數出現哪個數字時放開
+# 按鈕：RGB LED 的顏色 → 長按時要在倒數出現哪個數字時放開
 BUTTON_DIGITS = {"R": 1, "B": 4, "Y": 5, "W": 3}
 
-# ② 摩斯碼：單字 → 旋鈕檔位（頻率 3.505 + 0.010 × 檔位 MHz）
+# 摩斯碼（未實作）：單字 → 旋鈕檔位（頻率 3.505 + 0.010 × 檔位 MHz）
 MORSE_SLOTS = {"BEAM": 0, "SLIP": 1, "TEAM": 2, "TRIP": 3,
                "SLOT": 4, "TRIM": 5, "SPIT": 6, "BEAT": 7}
 

@@ -2,6 +2,7 @@
 // 執行：bash arduino/tests/run.sh
 #include <cstdio>
 #include <string>
+#include <vector>
 #include "Arduino.h"
 
 // 把草稿碼本身編進來（setup／loop）
@@ -14,7 +15,9 @@
 #include "Servo.h"
 #include "matrix_frame.h"
 #include "sync_lock.h"
+#include "quiet_servo.h"
 #include "wires.h"
+#include "finale.h"
 
 MockSerial Serial;
 namespace mock {
@@ -94,7 +97,15 @@ static const uint8_t WIRE_PIN[5] = {PIN_WIRE_1, PIN_WIRE_2, PIN_WIRE_3, PIN_WIRE
 static void plugWire(uint8_t n, bool in) { mock::pin_ext[WIRE_PIN[n - 1]] = in ? LOW : HIGH; }
 #endif
 
+#if ENABLE_FINALE
+// 拆彈鑰匙轉到 ON／OFF：ON＝接通＝LOW（FINAL_KEY_INVERT 1 時反過來）
+static void keySet(bool on) { mock::pin_ext[PIN_FINAL_KEY] = (on != (FINAL_KEY_INVERT != 0)) ? LOW : HIGH; }
+#endif
+
 static void boot() {
+#if ENABLE_FINALE
+  keySet(false);   // 平常鑰匙在 OFF
+#endif
 #if ENABLE_WIRES
   for (uint8_t n = 1; n <= 5; ++n) plugWire(n, true);   // 平常 5 條都插著
 #endif
@@ -112,8 +123,8 @@ static void test_boot_and_hello() {
   boot();
   CHECK(Serial.out == "HELLO\r\n");                 // 開機主動送 HELLO
   // 沒開的模組的伺服馬達訊號線固定 LOW（浮空的話 SG90／MG90S 會亂轉）
-#if !ENABLE_FINALE && defined(PIN_LID_SERVO)
-  CHECK(mock::pin_mode[PIN_LID_SERVO] == OUTPUT && mock::pin_value[PIN_LID_SERVO] == LOW);
+#if !ENABLE_FINALE && defined(PIN_KEYBOX_SERVO)
+  CHECK(mock::pin_mode[PIN_KEYBOX_SERVO] == OUTPUT && mock::pin_value[PIN_KEYBOX_SERVO] == LOW);
 #endif
 #if !ENABLE_SYNC
   CHECK(mock::pin_mode[PIN_SERVO] == OUTPUT && mock::pin_value[PIN_SERVO] == LOW);
@@ -270,11 +281,11 @@ static void test_send_events() {
   Serial.out.clear();
   uint16_t base = proto::lastSeq();   // 電腦測試不會真的重開機，seq 接著前面的測試
   CHECK(proto::sendSolved(MOD_NAME_BUTTON) == base + 1);
-  CHECK(proto::sendFail(MOD_NAME_MORSE) == base + 2);
+  CHECK(proto::sendFail(MOD_NAME_WIRES) == base + 2);
   proto::sendDir(DIR_NAME_RIGHT);
   proto::sendPot(64);
   std::string expect = "SOLVED," + std::to_string(base + 1) + ",BUTTON\r\nFAIL," + std::to_string(base + 2) +
-                       ",MORSE\r\nDIR,RIGHT\r\nPOT,64\r\n";
+                       ",WIRES\r\nDIR,RIGHT\r\nPOT,64\r\n";
   CHECK(Serial.out == expect);
 }
 
@@ -306,16 +317,6 @@ static void test_knob() {
   for (int i = 0; i < 30; ++i) k.feedRaw(1023);
   CHECK(k.percent() >= 99 && k.changedBy(POT_SEND_DELTA));
 
-  // 8 檔、遲滯：在邊界 128 附近抖動不會一直換檔
-  Knob m;
-  m.feedRaw(120);
-  CHECK(m.step(8) == 0);
-  for (int i = 0; i < 40; ++i) m.feedRaw(i % 2 ? 126 : 134);   // 在邊界兩側抖
-  CHECK(m.step(8) == 0);
-  for (int i = 0; i < 40; ++i) m.feedRaw(200);
-  CHECK(m.step(8) == 1);
-  for (int i = 0; i < 40; ++i) m.feedRaw(1023);
-  CHECK(m.step(8) == 7);
 }
 
 
@@ -327,6 +328,20 @@ static void runUntil(uint32_t t) {
     loop();
   }
 }
+
+#if ENABLE_SYNC || ENABLE_FINALE
+// 每 1 ms 跑一輪，直到這支腳送出 us（最多等 maxMs）；回傳到達的時間（沒到回傳 NO_ARRIVE）
+static const uint32_t NO_ARRIVE = 0xFFFFFFFFu;
+static uint32_t servoArrive(uint8_t pin, uint16_t us, uint32_t maxMs = 10000) {
+  uint32_t end = millis() + maxMs;
+  while (mock::servo_cmd_us[pin] != us) {
+    if (millis() >= end) return NO_ARRIVE;
+    mock::now_ms += 1;
+    loop();
+  }
+  return millis();
+}
+#endif
 
 static void sendAt(uint32_t t, const std::string &line) {
   runUntil(t);
@@ -354,32 +369,30 @@ static void test_panel_text() {
   GameState g;
   memset(&g, 0, sizeof g);
   g.stage = Stage::IDLE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "CROSS DEFUSE    ");
   g.stage = Stage::EXPLORE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "FIND THE CLUES  ");
-  formatLcdLine1(line, g, "FREQ 3.545 MHz");
-  CHECK(std::string(line) == "FREQ 3.545 MHz  ");
   g.stage = Stage::SYNC;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER TARGET ?  ");
   g.cfgMask = CFG_SYNC;
   g.syncLeverTarget = 6;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER TARGET 6  ");
   g.stage = Stage::DEFUSE;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "PULL ONE WIRE   ");
   g.stage = Stage::UNLOCK;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "LEVER UNLOCKED  ");
   g.stage = Stage::FINAL;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "TURN THE KEY    ");
   g.stage = Stage::OVER;
   g.won = false;
-  formatLcdLine1(line, g, nullptr);
+  formatLcdLine1(line, g);
   CHECK(std::string(line) == "BOOM            ");
 }
 
@@ -411,15 +424,10 @@ static void test_countdown_and_sound() {
   CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == LOW);
   CHECK(mock::tone_calls == calls && mock::tone_freq == 0);
 
-  // STRIKE：響兩聲 800 Hz
+  // STRIKE：失誤音效（低高交替；第 2 次比較急，細節在 test_sounds）
   sendAt(4000, "STRIKE,2");
-  CHECK(mock::tone_freq == 800);
-  runUntil(4130);
-  CHECK(mock::tone_freq == 0);               // 中間停頓
-  runUntil(4210);
-  CHECK(mock::tone_freq == 800);
-  runUntil(4400);
-  CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 2 && mock::tone_freq != 0);
+
   // 第 2 顆失誤燈：先快閃 0.6 秒再恆亮
   bool sawOn = false, sawOff = false;
   for (uint32_t t = 4410; t < 4590; t += 10) {
@@ -428,6 +436,7 @@ static void test_countdown_and_sound() {
   }
   CHECK(sawOn && sawOff);
   runUntil(4700);
+  CHECK(soundPlaying() == Sound::NONE && mock::tone_freq == 0);   // 失誤音效 0.5 秒內播完
   CHECK(mock::pin_value[PIN_STRIKE_LED_1] == HIGH && mock::pin_value[PIN_STRIKE_LED_2] == HIGH &&
         mock::pin_value[PIN_STRIKE_LED_3] == LOW);
   CHECK(mock::lcd_rows[1] == "SERIAL 4827     ");
@@ -437,20 +446,21 @@ static void test_countdown_and_sound() {
   runUntil(5200);
   CHECK(mock::lcd_rows[0] == "LEVER TARGET 6  ");
 
-  // 最後 10 秒每秒滴一聲
+  // 最後 10 秒：換秒滴一聲、秒中間再一聲（10–6 秒每 0.5 秒）
   sendAt(6000, "STATE,11,2,7,DEFUSE,3,0");
   runUntil(6200);
   CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
   CHECK(mock::tm_text == "00:11");
+  runUntil(6800);                            // 進 DEFUSE 的音效播完
   calls = mock::tone_calls;
   runUntil(7010);
   CHECK(mock::tm_text == "00:10" && mock::tone_calls == calls + 1);
   runUntil(8010);
-  CHECK(mock::tone_calls == calls + 2);
+  CHECK(mock::tone_calls == calls + 3);
 
   // 拔對線：拉桿解鎖、開蓋各響一聲提示，LCD 換字，倒數照跑
   sendAt(8200, "STAGE,UNLOCK");
-  CHECK(mock::tone_freq == 1319);
+  CHECK(soundPlaying() == Sound::CHIME);
   runUntil(8380);
   CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
   sendAt(8400, "STAGE,FINAL");
@@ -459,7 +469,7 @@ static void test_countdown_and_sound() {
 
   // 爆炸：低音、倒數停住並閃爍
   sendAt(8500, "GAME_OVER,LOSE,WIRE");
-  CHECK(mock::tone_freq == 220);
+  CHECK(soundPlaying() == Sound::LOSE && mock::tone_freq != 0);
   runUntil(8590);
   CHECK(mock::lcd_rows[0] == "BOOM            ");
   bool sawBlank = false, sawTime = false;
@@ -473,7 +483,7 @@ static void test_countdown_and_sound() {
   // 新的一局贏了：上升音、倒數恆亮
   sendAt(12000, "GAME_START,300");
   sendAt(13000, "GAME_OVER,WIN,DEFUSED");
-  CHECK(mock::tone_freq == 1047);
+  CHECK(soundPlaying() == Sound::WIN && mock::tone_freq != 0);
   runUntil(13200);                           // LCD 一輪只寫 1 個字（⑦），整行換字約 20 輪
   CHECK(mock::lcd_rows[0] == "DEFUSED         ");
   std::string shown = mock::tm_text;
@@ -611,7 +621,7 @@ static void loadMap(GameState &g, const char *cells, uint8_t w, uint8_t h) {
 }
 
 static void test_matrix_frame() {
-  // 閃法（PROTOCOL v0.4 4.2）
+  // 閃法（PROTOCOL 4.2）
   CHECK(!matrixCellLit('.', 0) && !matrixCellLit('.', 600));
   CHECK(matrixCellLit('T', 0) && matrixCellLit('T', 499) && !matrixCellLit('T', 500) && !matrixCellLit('T', 999));
   CHECK(matrixCellLit('1', 0) && matrixCellLit('9', 124) && !matrixCellLit('1', 125) && matrixCellLit('2', 250));
@@ -647,6 +657,23 @@ static void test_matrix_frame() {
   CHECK(r[0] == 0);                    // 出口雙閃的第一個空檔
   matrixFrame(g, 350, r);
   CHECK(r[0] == bitOf(3));             // 第二下
+
+  // 按鈕解開（solved_mask bit 0）：線索 1 那格不亮，其他照閃；平台停在那格照樣恆亮
+  CHECK(matrixClueModule('1') == BIT_BUTTON && matrixClueModule('2') == BIT_MORSE && matrixClueModule('3') == 0 &&
+        matrixClueModule('E') == 0 && matrixClueModule('.') == 0);
+  g.solvedMask = BIT_BUTTON;
+  matrixFrame(g, 0, r);
+  CHECK(r[3] == bitOf(5) && r[0] == bitOf(3) && r[1] == (bitOf(1) | bitOf(5)));
+  matrixFrame(g, 600, r);
+  CHECK(r[3] == 0 && r[5] == bitOf(6));
+  g.solvedMask = BIT_SYNC | BIT_WIRES;   // 其他模組解開：不影響線索 1
+  matrixFrame(g, 0, r);
+  CHECK(r[3] == (bitOf(4) | bitOf(5)));
+  g.solvedMask = BIT_BUTTON;
+  g.posX = 4; g.posY = 3;
+  matrixFrame(g, 600, r);
+  CHECK(r[3] == bitOf(4));
+  g.solvedMask = 0;
 
   g.posX = 5; g.posY = 1;              // 平台停在尖刺球格：恆亮
   matrixFrame(g, 600, r);
@@ -775,6 +802,16 @@ static void test_matrix_module() {
   sendAt(4005, "POS,4,7");                             // 平台移動
   runUntil(4060);
   CHECK(matrixShows(millis()) && matrixLit(4, 7) && !matrixLit(3, 7));
+  // 按鈕解開：樹莓派的 STATE 帶 solved_mask bit 0 → 線索 1（(4,3)）不再閃，其他照常
+  sendAt(4400, "STATE,295,0,1,EXPLORE,4,7");
+  bool clueLit = false, trapLit = false;
+  while (millis() < 4900) {
+    mock::now_ms += 5;
+    loop();
+    if (matrixLit(4, 3)) clueLit = true;
+    if (matrixLit(5, 3)) trapLit = true;
+  }
+  CHECK(!clueLit && trapLit && matrixLit(4, 7));
   sendAt(5000, "STAGE,IDLE");                          // RESET：整片關掉
   runUntil(5050);
   off = true;
@@ -842,7 +879,7 @@ static void test_dpad() {
   CHECK(Serial.out.empty());
 }
 
-// RESET（PROTOCOL v0.4 4.8）：STAGE,IDLE ＋ STATE IDLE → 回到開局前的樣子
+// RESET（PROTOCOL 4.8）：STAGE,IDLE ＋ STATE IDLE → 回到開局前的樣子
 static void test_reset_to_idle() {
   boot();
   sendAt(100, "CFG,SERIAL,4827");
@@ -853,7 +890,7 @@ static void test_reset_to_idle() {
   runUntil(1000);
   CHECK(mock::lcd_rows[1] == "SERIAL 4827     " && mock::pin_value[PIN_STRIKE_LED_1] == HIGH);
   sendAt(1100, "GAME_OVER,LOSE,TIME");
-  CHECK(mock::tone_freq == 220 && soundPlaying() == Sound::LOSE);
+  CHECK(mock::tone_freq != 0 && soundPlaying() == Sound::LOSE);
   runUntil(1300);
   sendAt(1305, "STAGE,IDLE");
   CHECK(mock::tone_freq == 0 && soundPlaying() == Sound::NONE);   // 爆炸音效馬上停
@@ -905,7 +942,7 @@ static void bigButton(bool down) {
   mock::pin_value[PIN_BIG_BUTTON] = high ? HIGH : LOW;
 }
 
-// 燈條現在亮什麼顏色：'-' 不亮、'R' 'B' 'Y' 'W'，其他組合 '?'
+// RGB LED 現在亮什麼顏色：'-' 不亮、'R' 'B' 'Y' 'W'，其他組合 '?'
 static char rgbColor() {
   auto on = [](uint8_t p) { return (mock::pin_value[p] == HIGH) != (RGB_COMMON_ANODE != 0); };
   bool r = on(PIN_RGB_R), g = on(PIN_RGB_G), b = on(PIN_RGB_B);
@@ -917,7 +954,7 @@ static char rgbColor() {
   return '?';
 }
 
-// 按住 ms 毫秒再放開；回傳按住途中（一半時）燈條的顏色
+// 按住 ms 毫秒再放開；回傳按住途中（一半時）RGB LED 的顏色
 static char holdButton(uint32_t ms) {
   bigButton(true);
   runUntil(millis() + ms / 2);
@@ -968,10 +1005,11 @@ static void test_button() {
   Serial.out.clear();
   CHECK(holdButton(300) == '-' && Serial.out.empty());
 
-  // TAP：1 秒內放開 → SOLVED；燈條按住時亮 CFG 的顏色
+  // TAP：1 秒內放開 → SOLVED；RGB LED 按住時亮 CFG 的顏色
   newRound("CFG,BUTTON,TAP,B,4");
   CHECK(holdButton(300) == 'B');
   CHECK(count(Serial.out, "SOLVED,") == 1 && count(Serial.out, ",BUTTON") == 1);
+  CHECK(soundLastStarted() == Sound::BUTTON_OK);      // ⑧：Arduino 自己送 SOLVED 時兩音上升
   CHECK(rgbColor() == '-');
   // 解除後自己鎖住（不等 STATE 的 solved_mask）：再按不亮、不送
   Serial.out.clear();
@@ -1130,6 +1168,9 @@ static void test_tm_refresh() {
 // ================= ④ 同步鎖 =================
 static uint16_t servoUs() { return mock::servo_us[PIN_SERVO]; }    // 現在送的脈波（0＝停送）
 static uint16_t servoCmd() { return mock::servo_cmd_us[PIN_SERVO]; } // 最後送到的位置（停送後指針停在這裡）
+static uint16_t usFor(uint8_t v);
+// SG90 的目標（最後收到、照著轉的 LEVER）。12/8 起限速：目標一變不會馬上到，要等 servoArrive()
+static uint16_t servoGoal() { return syncServoValue() < 0 ? 0 : usFor((uint8_t)syncServoValue()); }
 static uint16_t usFor(uint8_t v) {   // 0–100 → 脈波寬度（和 sync_lock.cpp 同一個公式，另外寫一次對照）
   long a = SYNC_SERVO_US_0, b = SYNC_SERVO_US_9, d = (b - a) * (long)v;
   d = d >= 0 ? (d + 50) / 100 : (d - 50) / 100;
@@ -1190,14 +1231,16 @@ static void test_sync() {
   CHECK(turnSyncKnob(512) == "");                // 停著不動：不再送
 
   // LEVER → SG90：刻度 = 值 × 9 / 100（0 → 0°、50 → 90°、100 → 180°）
-  CHECK(send("LEVER,66") == "" && servoCmd() == usFor(66) && syncServoValue() == 66);
-  CHECK(send("LEVER,0") == "" && servoCmd() == usFor(0));
-  CHECK(send("LEVER,100") == "" && servoCmd() == SYNC_SERVO_US_9);
-  CHECK(send("LEVER,33") == "" && servoCmd() == usFor(33));
+  // （目標馬上換；指針照 SYNC_SERVO_DEG_PER_S 追過去，見 test_servo_rate）
+  CHECK(send("LEVER,66") == "" && servoGoal() == usFor(66) && syncServoValue() == 66);
+  CHECK(send("LEVER,0") == "" && servoGoal() == usFor(0));
+  CHECK(send("LEVER,100") == "" && servoGoal() == SYNC_SERVO_US_9);
+  CHECK(send("LEVER,33") == "" && servoGoal() == usFor(33));
+  CHECK(servoArrive(PIN_SERVO, usFor(33)) != NO_ARRIVE);
   uint32_t w = mock::servo_writes;
   send("LEVER,33");                              // 一樣的值：不重寫
   CHECK(mock::servo_writes == w);
-  CHECK(send("LEVER,101") == "ERR,LEVER,101\r\n" && servoCmd() == usFor(33));
+  CHECK(send("LEVER,101") == "ERR,LEVER,101\r\n" && servoGoal() == usFor(33));
   CHECK(send("LEVER,-1") == "ERR,LEVER,-1\r\n");
   CHECK(send("LEVER,3.5") == "ERR,LEVER,3.5\r\n");
 
@@ -1211,30 +1254,30 @@ static void test_sync() {
   // 樹莓派判定解除 → STAGE,DEFUSE（不送 SOLVED,SYNC）：旋鈕不再送、SG90 停在最後的位置
   CHECK(send("STATE,249,0,5,DEFUSE,1,0") == "");
   CHECK(turnSyncKnob(1000) == "");
-  CHECK(send("LEVER,80") == "" && servoCmd() == usFor(33));
+  CHECK(send("LEVER,80") == "" && servoGoal() == usFor(33) && servoCmd() == usFor(33));
   runUntil(mock::now_ms + 400);
   CHECK(mock::lcd_rows[0] == "PULL ONE WIRE   ");
   // RESET（STAGE,IDLE）：SG90 歸零
-  CHECK(send("STAGE,IDLE") == "" && servoCmd() == usFor(0));
+  CHECK(send("STAGE,IDLE") == "" && servoGoal() == usFor(0));
   CHECK(turnSyncKnob(300) == "");
   // 下一局：GAME_START 歸零，進 SYNC 又先送一次
   send("CFG,SYNC,2,7");
   sendAt(mock::now_ms + 10, "GAME_START,300");
   CHECK(send("STAGE,SYNC") == potLine(potOf(300)));
-  CHECK(send("LEVER,90") == "" && servoCmd() == usFor(90));
+  CHECK(send("LEVER,90") == "" && servoGoal() == usFor(90));
   runUntil(mock::now_ms + 400);
   CHECK(mock::lcd_rows[0] == "LEVER TARGET 7  ");
   // SYNC 中直接開新局（從 OVER 直接 START 的情況）：GAME_START 歸零
   send("GAME_OVER,LOSE,TIME");
-  CHECK(servoCmd() == usFor(90));                 // OVER：停在最後的位置
+  CHECK(servoGoal() == usFor(90));                // OVER：停在最後的位置
   sendAt(mock::now_ms + 10, "GAME_START,300");
-  CHECK(servoCmd() == usFor(0));
+  CHECK(servoGoal() == usFor(0));
   // 同一輪收到 STAGE,SYNC 和 LEVER（樹莓派進 SYNC 後馬上轉送 Unity 的 LEVER）
   Serial.out.clear();
   Serial.in += "STAGE,SYNC\nLEVER,45\n";
   mock::now_ms += 5;
   loop();
-  CHECK(Serial.out == potLine(potOf(300)) && servoCmd() == usFor(45));
+  CHECK(Serial.out == potLine(potOf(300)) && servoGoal() == usFor(45));
 
   // SYNC 中 Arduino 重開：開機在刻度 0；樹莓派補送整局後 STATE 帶來 SYNC → 先送一次 POT；LEVER 再轉過去
   mock::analog_value[PIN_SYNC_POT] = 700;
@@ -1244,8 +1287,9 @@ static void test_sync() {
   send("CFG,SYNC,8,3");
   CHECK(send("STATE,200,0,1,SYNC,1,0") == potLine(potOf(700)));
   CHECK(send("STATE,199,0,1,SYNC,1,0") == "");
-  CHECK(send("LEVER,40") == "" && servoCmd() == usFor(40));
+  CHECK(send("LEVER,40") == "" && servoGoal() == usFor(40));
   send("STAGE,IDLE");
+  CHECK(servoArrive(PIN_SERVO, usFor(0)) != NO_ARRIVE);
 
   // ---- SG90 停下來 1 秒後停送脈波（SYNC_SERVO_HOLD_MS） ----
 #if SYNC_SERVO_HOLD_MS > 0
@@ -1253,9 +1297,13 @@ static void test_sync() {
   send("MODULES,13");
   send("CFG,SYNC,8,3");
   send("STATE,198,0,1,SYNC,1,0");                 // 回到 SYNC（會先送一次 POT）
+  runUntil(millis() + SYNC_SERVO_HOLD_MS + 50);
+  CHECK(!syncServoActive());
   send("LEVER,60");
-  uint32_t movedAt = millis();
-  CHECK(servoUs() == usFor(60) && syncServoActive());
+  // 從停著的位置開始轉（不限速時直接到）
+  CHECK(syncServoActive() && mock::servo_attach_us[PIN_SERVO] == (SYNC_SERVO_DEG_PER_S ? usFor(0) : usFor(60)));
+  uint32_t movedAt = servoArrive(PIN_SERVO, usFor(60));                       // 到位的時間
+  CHECK(movedAt != NO_ARRIVE && servoUs() == usFor(60) && syncServoActive());
   runUntil(movedAt + SYNC_SERVO_HOLD_MS - 20);
   CHECK(servoUs() == usFor(60) && syncServoActive());   // 還在轉：照常送
   runUntil(movedAt + SYNC_SERVO_HOLD_MS + 20);
@@ -1268,11 +1316,12 @@ static void test_sync() {
   uint32_t att = mock::servo_attaches;
   send("LEVER,60");
   CHECK(mock::servo_attaches == att && servoUs() == 0);
-  // 新的值：馬上重新送脈波，第一個脈波就是新位置（不會先跳到別的地方）
+  // 新的值：馬上重新送脈波，第一個脈波是指針停著的位置（不會先跳到別的地方），再慢慢轉過去
   send("LEVER,20");
-  CHECK(mock::servo_attaches == att + 1 && mock::servo_attach_us[PIN_SERVO] == usFor(20) && servoUs() == usFor(20));
+  CHECK(mock::servo_attaches == att + 1 && mock::servo_attach_us[PIN_SERVO] == (SYNC_SERVO_DEG_PER_S ? usFor(60) : usFor(20)));
+  movedAt = servoArrive(PIN_SERVO, usFor(20));
+  CHECK(movedAt != NO_ARRIVE && mock::servo_attaches == att + 1);
   // 時間到的那一刻脈波正好送到一半（腳位 HIGH）：等它變回 LOW 才停，不然腳位會卡在 HIGH
-  movedAt = millis();
   runUntil(movedAt + SYNC_SERVO_HOLD_MS - 10);
   mock::pin_value[PIN_SERVO] = HIGH;
   runUntil(movedAt + SYNC_SERVO_HOLD_MS + 30);
@@ -1284,7 +1333,8 @@ static void test_sync() {
   CHECK(mock::servo_bad_detach == bad0);
   // 回到 IDLE：轉回刻度 0（重新送脈波），1 秒後又停
   send("STAGE,IDLE");
-  CHECK(syncServoActive() && servoUs() == usFor(0));
+  CHECK(syncServoActive() && servoUs() == (SYNC_SERVO_DEG_PER_S ? usFor(20) : usFor(0)));
+  CHECK(servoArrive(PIN_SERVO, usFor(0)) != NO_ARRIVE);
   runUntil(millis() + SYNC_SERVO_HOLD_MS + 20);
   CHECK(!syncServoActive() && servoCmd() == usFor(0));
   // IDLE 一直待著：不會每一輪重新送
@@ -1544,6 +1594,486 @@ static void test_wires() {
 }
 #endif
 
+#if ENABLE_FINALE
+// ================= ⑧ 結尾：鑰匙盒門鎖＋拆彈鑰匙 =================
+static uint16_t lockUs() { return mock::servo_us[PIN_KEYBOX_SERVO]; }
+static uint16_t lockCmd() { return mock::servo_cmd_us[PIN_KEYBOX_SERVO]; }
+static uint16_t degUs(uint8_t deg) { return (uint16_t)(544 + ((uint32_t)deg * (2400 - 544) + 90) / 180); }
+static std::string turnKey(bool on, uint32_t ms = 100) {
+  Serial.out.clear();
+  keySet(on);
+  runUntil(millis() + ms);
+  return withoutPot(Serial.out);
+}
+static void finaleRound() {
+  send("MODULES,13");
+  send("CFG,SERIAL,4827");
+  sendAt(millis() + 5, "GAME_START,300");
+  send("STAGE,DEFUSE");
+  runUntil(millis() + 50);
+}
+
+static void test_finale() {
+  CHECK(degUs(0) == 544 && degUs(180) == 2400 && degUs(90) == 1472);
+  mock::servo_attach_us[PIN_KEYBOX_SERVO] = 0;
+  boot();
+  // 開機：等 KEYBOX_BOOT_DELAY_MS（和 SG90 錯開）才上鎖（attach 時第一個脈波就是鎖住的位置），停下來後停送脈波
+  CHECK(!finaleUnlocked() && (KEYBOX_BOOT_DELAY_MS == 0 || !finaleLockActive()));
+  runUntil(KEYBOX_BOOT_DELAY_MS + 2);
+  CHECK(mock::servo_attach_us[PIN_KEYBOX_SERVO] == degUs(KEYBOX_LOCKED_DEG) && lockUs() == degUs(KEYBOX_LOCKED_DEG));
+  CHECK(!finaleUnlocked() && finaleLockActive());
+#if KEYBOX_SERVO_HOLD_MS > 0
+  runUntil(KEYBOX_BOOT_DELAY_MS + KEYBOX_SERVO_HOLD_MS + 50);
+  CHECK(!finaleLockActive() && lockUs() == 0 && lockCmd() == degUs(KEYBOX_LOCKED_DEG));
+  CHECK(mock::pin_value[PIN_KEYBOX_SERVO] == LOW);
+#endif
+  CHECK(send("DUMP").find(",key=0,keybox=L") != std::string::npos);
+  // IDLE、DEFUSE、UNLOCK 轉鑰匙：不送
+  CHECK(turnKey(true) == "" && finaleKeyOn());
+  CHECK(send("DUMP").find(",key=1,") != std::string::npos);
+  CHECK(turnKey(false) == "");
+  finaleRound();
+  CHECK(turnKey(true) == "" && turnKey(false) == "");
+  uint32_t calls = mock::tone_calls;
+  send("STAGE,UNLOCK");
+  CHECK(mock::tone_calls > calls);                 // 拉桿解鎖：提示音
+  CHECK(!finaleUnlocked() && turnKey(true) == "" && turnKey(false) == "");
+  runUntil(millis() + 300);
+  CHECK(mock::lcd_rows[0] == "LEVER UNLOCKED  ");
+  // FINAL：解鎖＋提示音、LCD TURN THE KEY；OFF → ON → SOLVED,<seq>,FINAL（只送一次）
+  calls = mock::tone_calls;
+  send("STAGE,FINAL");
+  CHECK(finaleUnlocked() && finaleLockActive());
+  // 從鎖住的位置開始轉，不會跳（不限速時直接到）
+  CHECK(mock::servo_attach_us[PIN_KEYBOX_SERVO] == degUs(KEYBOX_SERVO_DEG_PER_S ? KEYBOX_LOCKED_DEG : KEYBOX_UNLOCKED_DEG));
+  CHECK(mock::tone_calls > calls);
+  CHECK(servoArrive(PIN_KEYBOX_SERVO, degUs(KEYBOX_UNLOCKED_DEG)) != NO_ARRIVE);
+  runUntil(millis() + 300);
+  CHECK(mock::lcd_rows[0] == "TURN THE KEY    ");
+  // 轉一下就彈回（比防彈跳短）：不算
+  keySet(true);
+  runUntil(millis() + DEBOUNCE_MS - 10);
+  keySet(false);
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out).find("FINAL") == std::string::npos);
+  std::string o = turnKey(true);
+  CHECK(o.rfind("SOLVED,", 0) == 0 && o.find(",FINAL\r\n") != std::string::npos && count(o, "\n") == 1);
+  CHECK(turnKey(false) == "" && turnKey(true) == "");   // 已經送過：鎖住
+  // GAME_OVER,WIN：門保持解鎖；RESET（STAGE,IDLE）才上鎖
+  send("GAME_OVER,WIN,DEFUSED");
+  runUntil(millis() + 2000);
+  CHECK(finaleUnlocked() && lockCmd() == degUs(KEYBOX_UNLOCKED_DEG));
+  send("STAGE,IDLE");
+  CHECK(!finaleUnlocked() && finaleLockActive());
+  CHECK(servoArrive(PIN_KEYBOX_SERVO, degUs(KEYBOX_LOCKED_DEG)) != NO_ARRIVE && lockUs() == degUs(KEYBOX_LOCKED_DEG));
+  runUntil(millis() + KEYBOX_SERVO_HOLD_MS + 50);
+#if KEYBOX_SERVO_HOLD_MS > 0
+  CHECK(!finaleLockActive());                      // IDLE 一直待著：停送脈波，不會每輪重新送
+#endif
+  uint32_t att = mock::servo_attaches;
+  runUntil(millis() + 2000);
+  CHECK(mock::servo_attaches == att);
+  turnKey(false);
+
+  // 進 FINAL 時鑰匙已經在 ON（上一局沒轉回去）：要先轉回 OFF 再轉 ON
+  finaleRound();
+  turnKey(true);
+  send("STAGE,UNLOCK");
+  send("STAGE,FINAL");
+  runUntil(millis() + 100);
+  CHECK(withoutPot(Serial.out).find("FINAL") == std::string::npos);
+  CHECK(turnKey(false) == "");
+  CHECK(turnKey(true).rfind("SOLVED,", 0) == 0);
+  // 從 OVER 直接 START：GAME_START 上鎖
+  send("GAME_OVER,WIN,DEFUSED");
+  turnKey(false);
+  sendAt(millis() + 5, "GAME_START,300");
+  CHECK(!finaleUnlocked() && servoArrive(PIN_KEYBOX_SERVO, degUs(KEYBOX_LOCKED_DEG)) != NO_ARRIVE);
+
+  // FINAL 中 Arduino 重開：開機上鎖，樹莓派補送 STATE 帶回 FINAL → 再解鎖，鑰匙照樣算
+  boot();
+  CHECK(!finaleUnlocked());
+  send("MODULES,13");
+  send("STATE,40,0,13,FINAL,1,0");
+  CHECK(finaleUnlocked());
+  CHECK(turnKey(true).rfind("SOLVED,", 0) == 0);
+  turnKey(false);
+  send("STAGE,IDLE");
+  runUntil(millis() + 100);
+}
+#endif
+
+#if ENABLE_COUNTDOWN
+// ================= ⑧ 音效 =================
+struct Played {
+  Sound s;
+  uint32_t t;
+  uint8_t p;
+};
+// 跑到 until，記下這段時間開始播的音效
+static std::vector<Played> record(uint32_t until) {
+  std::vector<Played> v;
+  uint32_t n = soundStarts();
+  while (millis() < until) {
+    mock::now_ms += 5;
+    loop();
+    if (soundStarts() != n) {
+      n = soundStarts();
+      v.push_back({soundLastStarted(), soundStartedAt(), soundLastParam()});
+    }
+  }
+  return v;
+}
+static size_t countOf(const std::vector<Played> &v, Sound s) {
+  size_t n = 0;
+  for (const Played &p : v) n += p.s == s;
+  return n;
+}
+static uint32_t totalMs(Sound s, uint8_t param) {
+  uint32_t t = 0;
+  for (uint8_t i = 0; i < soundNoteCount(s, param); ++i) t += soundNote(s, param, i).ms;
+  return t;
+}
+static bool risingNotes(Sound s, uint8_t param, uint8_t first, uint8_t last) {
+  uint16_t prev = 0;
+  for (uint8_t i = first; i <= last; ++i) {
+    Note n = soundNote(s, param, i);
+    if (n.freq == 0) continue;
+    if (n.freq <= prev) return false;
+    prev = n.freq;
+  }
+  return true;
+}
+
+static void test_sound_shapes() {
+  // 開局：三短一長（長的那一聲最高、最長）
+  CHECK(soundNoteCount(Sound::START, 0) == 7);
+  for (uint8_t i : {0, 2, 4}) CHECK(soundNote(Sound::START, 0, i).freq > 0 && soundNote(Sound::START, 0, i).ms < 150);
+  for (uint8_t i : {1, 3, 5}) CHECK(soundNote(Sound::START, 0, i).freq == 0);
+  CHECK(soundNote(Sound::START, 0, 6).ms >= 500 && soundNote(Sound::START, 0, 6).freq > soundNote(Sound::START, 0, 0).freq);
+  // 好事：上升
+  CHECK(risingNotes(Sound::BUTTON_OK, 0, 0, 1) && soundNoteCount(Sound::BUTTON_OK, 0) == 2);
+  CHECK(risingNotes(Sound::CHIME, 0, 0, 1) && risingNotes(Sound::WIN, 0, 0, 3));
+  CHECK(risingNotes(Sound::DEFUSE_OK, 0, 0, 2) && soundNote(Sound::DEFUSE_OK, 0, 3).freq == 0);
+  // （12/3 實測：很輕的滴答、音高漸升會破音 → 300–11 秒都是同一聲 TICK，比最響的頻率低；10–1 秒 TICK_FAST）
+  CHECK(soundNote(Sound::TICK, 0, 0).freq < BUZZER_PEAK_HZ && soundNote(Sound::TICK, 0, 0).ms == 20);
+  CHECK(soundNote(Sound::TICK_FAST, 0, 0).freq <= BUZZER_PEAK_HZ);
+  CHECK(soundNote(Sound::ALIGN, 1, 0).freq > soundNote(Sound::ALIGN, 0, 0).freq);
+  CHECK(soundNote(Sound::ALIGN, 200, 0).freq == BUZZER_PEAK_HZ);   // 對準音有上限：不超過最響的頻率
+  // 失誤：高低交替；第 2 次更急（更短的音、更多下）
+  for (uint8_t i = 0; i + 1 < soundNoteCount(Sound::STRIKE, 1); ++i)
+    CHECK(soundNote(Sound::STRIKE, 1, i).freq != soundNote(Sound::STRIKE, 1, i + 1).freq);
+  CHECK(soundNoteCount(Sound::STRIKE, 2) > soundNoteCount(Sound::STRIKE, 1));
+  CHECK(soundNote(Sound::STRIKE, 2, 0).ms < soundNote(Sound::STRIKE, 1, 0).ms);
+  // 爆炸：高音往下滑、相鄰兩階顫動
+  uint8_t ln = soundNoteCount(Sound::LOSE, 0);
+  CHECK(soundNote(Sound::LOSE, 0, 0).freq > 2 * soundNote(Sound::LOSE, 0, 30).freq);
+  CHECK(soundNote(Sound::LOSE, 0, 0).freq >= BUZZER_PEAK_HZ && soundNote(Sound::LOSE, 0, ln - 1).freq < BUZZER_PEAK_HZ / 5);
+  CHECK(totalMs(Sound::LOSE, 0) >= 1500 && totalMs(Sound::LOSE, 0) <= 3000);
+  CHECK(soundNoteCount(Sound::WARN, 2) == 3 && soundNoteCount(Sound::WARN, 3) == 5);
+}
+
+static void test_sound_events() {
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send("CFG,SERIAL,4827");
+  send(MAP88);
+  CHECK(send("POS,3,7") == "" && soundPlaying() == Sound::NONE);   // 開局前（IDLE）的 POS：不播
+  std::vector<Played> v;
+  sendAt(200, "GAME_START,300");
+  CHECK(soundLastStarted() == Sound::START);                       // 開局：三短一長
+  v = record(1500);
+  CHECK(v.empty());                                                // 300 那一秒不響、START 播完前不插隊
+  // 平台移動不播聲音（12/3：按方向鈕本身就有回饋）
+  runUntil(2100);
+  uint32_t n0 = soundStarts();
+  send("POS,3,6");
+  send("STATE,297,0,0,EXPLORE,3,5");
+  CHECK(soundStarts() == n0 && soundPlaying() == Sound::NONE);
+  // 失誤；第 2 次的參數是 2
+  send("STRIKE,1");
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 1);
+  runUntil(millis() + 600);
+  send("STRIKE,2");
+  CHECK(soundPlaying() == Sound::STRIKE && soundLastParam() == 2);
+  // 低優先的音效不能打斷失誤
+  soundPlay(Sound::ALIGN, millis());
+  soundPlay(Sound::TICK, millis());
+  CHECK(soundPlaying() == Sound::STRIKE);
+  runUntil(millis() + 600);
+  // 進 SYNC、進 DEFUSE
+  send("STAGE,SYNC");
+  CHECK(soundLastStarted() == Sound::SYNC_ENTER);
+  runUntil(millis() + 600);
+  send("STAGE,DEFUSE");
+  CHECK(soundLastStarted() == Sound::DEFUSE_OK);
+  runUntil(millis() + 900);
+  // 同一輪收到 STRIKE,3 和 GAME_OVER：爆炸優先；爆炸中再來的失誤不能打斷
+  Serial.in += "STRIKE,3\nGAME_OVER,LOSE,STRIKES\n";
+  mock::now_ms += 5;
+  loop();
+  CHECK(soundPlaying() == Sound::LOSE);
+  soundPlay(Sound::STRIKE, millis(), 1);
+  CHECK(soundPlaying() == Sound::LOSE);
+  // OVER 中的 POS（從 OVER 再開局前的開局資料）不播
+  runUntil(millis() + 3000);
+  send("POS,3,7");
+  CHECK(soundPlaying() == Sound::NONE);
+  send("STAGE,IDLE");
+}
+
+static void test_countdown_ticks() {
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send(MAP88);
+  send("POS,3,7");
+  sendAt(200, "GAME_START,300");
+  runUntil(1500);
+  // 300–121：每 5 秒一聲（293 → 282：290、285）
+  Serial.in += "STATE,293,0,0,EXPLORE,3,7\n";       // 用 Serial.in 送：連送進去那一輪的音效也記下來
+  uint32_t t0 = millis();
+  std::vector<Played> v = record(t0 + 11000);
+  CHECK(countOf(v, Sound::TICK) == 2 && v.size() == 2);
+  // 120–61：每 2 秒（123 → 114：120、118、116、114）
+  Serial.in += "STATE,123,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 10000 - 20);
+  CHECK(countOf(v, Sound::TICK) == 4 && v.size() == 4);
+  // 62 → 58：62 每 2 秒那聲、60 警告兩聲、59、58 每秒
+  Serial.in += "STATE,62,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 5000 - 20);
+  CHECK(countOf(v, Sound::WARN) == 1 && countOf(v, Sound::TICK) == 3);
+  for (const Played &p : v) if (p.s == Sound::WARN) CHECK(p.p == 2);
+  // 31 → 28：31 每秒、30 警告三聲、29、28 每秒（同一聲）
+  Serial.in += "STATE,31,0,0,EXPLORE,3,7\n";
+  v = record(millis() + 4000 - 20);
+  CHECK(countOf(v, Sound::TICK) == 3 && countOf(v, Sound::WARN) == 1 && v.size() == 4);
+  for (const Played &p : v) if (p.s == Sound::WARN) CHECK(p.p == 3);
+  // 11 → 0：11 每秒那聲；10–6 每 0.5 秒（10 聲）；5–1 每 0.25 秒（20 聲）；0 不響（等 GAME_OVER）
+  Serial.in += "STATE,11,0,0,EXPLORE,3,7\n";
+  uint32_t ts = millis();
+  v = record(ts + 12000);
+  CHECK(countOf(v, Sound::TICK) == 1 && countOf(v, Sound::TICK_FAST) == 30 && v.size() == 31);
+  // 間隔：10–6 秒是 500 ms、5–1 秒是 250 ms
+  bool spacing = true;
+  for (size_t i = 2; i < v.size(); ++i) {
+    uint32_t d = v[i].t - v[i - 1].t;
+    if (i <= 10 && (d < 495 || d > 505)) spacing = false;
+    if (i > 11 && (d < 245 || d > 255)) spacing = false;
+  }
+  CHECK(spacing);
+  // STATE 把秒數往回校正 1 秒（平常的誤差）：同一秒不重播
+  send("STATE,45,0,0,EXPLORE,3,7");                        // 往回跳很多：重新對時，45 這一秒不響
+  runUntil(millis() + 1500);                               // 44 響過
+  uint32_t n = soundStarts();
+  send("STATE,45,0,0,EXPLORE,3,7");                        // 45：只比 44 多 1 秒
+  runUntil(millis() + 900);
+  CHECK(soundStarts() == n);
+  runUntil(millis() + 200);                                // 又回到 44：不重播
+  CHECK(soundStarts() == n);
+  runUntil(millis() + 1000);                               // 43：照常響
+  CHECK(soundStarts() == n + 1 && soundLastStarted() == Sound::TICK);
+  // 被打斷後接回節奏：失誤音效擋掉一聲，下一聲還是在換秒的那一刻
+  send("STATE,40,0,0,EXPLORE,3,7");
+  uint32_t base = millis();                                 // 40 秒那一刻
+  runUntil(base + 800);
+  Serial.in += "STRIKE,1\n";                               // 失誤音效約 0.4 秒：39 秒那聲被擋掉
+  v = record(base + 3990);
+  CHECK(countOf(v, Sound::STRIKE) == 1 && countOf(v, Sound::TICK) == 2);
+  for (const Played &p : v)
+    if (p.s == Sound::TICK) CHECK((p.t - base) % 1000 <= 5);
+  send("STAGE,IDLE");
+}
+
+#if ENABLE_SYNC
+static void test_sync_align_sound() {
+  boot();
+  // 找一個旋鈕位置，讓送出的 POT 在刻度 3 的 ±0.5 格內（33）
+  uint16_t raw = 0;
+  for (uint16_t r = 0; r < 1024; ++r)
+    if (potOf(r) == 33) raw = r;
+  mock::analog_value[PIN_SYNC_POT] = raw;
+  boot();
+  runUntil(100);
+  send("MODULES,13");
+  send("CFG,SYNC,3,6");
+  sendAt(200, "GAME_START,300");
+  runUntil(1500);
+  send("LEVER,67");                                        // EXPLORE 時收到的 LEVER（樹莓派不會轉送，這裡故意送）：不算
+  send("STAGE,SYNC");
+  runUntil(millis() + 600);
+  // 旋鈕對了、這次 SYNC 還沒收到 LEVER：不響
+  std::vector<Played> v = record(millis() + 600);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  // 拉桿 67（刻度 6.03）：兩邊都對準 → 每 0.25 秒一聲、音高漸升
+  Serial.in += "LEVER,67\n";
+  uint32_t t0 = millis();
+  v = record(t0 + 1000 - 10);
+  CHECK(countOf(v, Sound::ALIGN) == 4);
+  uint8_t k = 0;
+  for (const Played &p : v)
+    if (p.s == Sound::ALIGN) CHECK(p.p == k++);
+  // ±0.5 格的邊界：73（刻度 6.57）不算、72（6.48）算
+  Serial.in += "LEVER,73\n";
+  v = record(millis() + 600);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  Serial.in += "LEVER,72\n";
+  v = record(millis() + 300);
+  CHECK(countOf(v, Sound::ALIGN) >= 1);
+  // 拉桿離開：停
+  send("LEVER,20");
+  v = record(millis() + 1000);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  // 回來：音高從頭開始
+  Serial.in += "LEVER,62\n";                               // 刻度 5.58：±0.5 格內
+  v = record(millis() + 300);
+  CHECK(countOf(v, Sound::ALIGN) >= 1 && v[0].p == 0);
+  // 進 DEFUSE：停
+  send("STAGE,DEFUSE");
+  runUntil(millis() + 900);
+  v = record(millis() + 1000);
+  CHECK(countOf(v, Sound::ALIGN) == 0);
+  send("STAGE,IDLE");
+}
+#endif
+#endif
+
+#if ENABLE_SYNC
+// ================= 伺服馬達限速（12/8：拉桿快速來回拉時 SG90 甩動讓樹莓派斷電重開） =================
+// 每 1 ms 一輪跑 ms 毫秒，記錄這支腳每一輪最大的變化量和每 20 ms（一個脈波週期）最大的變化量
+struct ServoTrace { int maxStep1 = 0, maxStep20 = 0; bool detachedWhileMoving = false; };
+static ServoTrace traceServo(uint8_t pin, uint32_t ms, uint16_t goal, const char *const *lines = nullptr,
+                             const uint32_t *at = nullptr, size_t n = 0) {
+  ServoTrace t;
+  uint32_t t0 = millis();
+  int prev = mock::servo_cmd_us[pin], win = prev;
+  size_t k = 0;
+  for (uint32_t i = 1; i <= ms; ++i) {
+    if (k < n && i >= at[k]) Serial.in += std::string(lines[k++]) + "\n";
+    mock::now_ms = t0 + i;
+    loop();
+    int c = mock::servo_cmd_us[pin];
+    t.maxStep1 = std::max(t.maxStep1, abs(c - prev));
+    if (i % 20 == 0) {
+      t.maxStep20 = std::max(t.maxStep20, abs(c - win));
+      win = c;
+    }
+    if (c != goal && mock::servo_us[pin] == 0) t.detachedWhileMoving = true;
+    prev = c;
+  }
+  return t;
+}
+
+static void test_servo_rate() {
+  const int rate = servoDegPerSToUs(SYNC_SERVO_DEG_PER_S);   // µs／秒
+  CHECK(servoDegPerSToUs(180) == 1856 && servoDegPerSToUs(90) == 928);
+  mock::analog_value[PIN_SYNC_POT] = 512;
+  boot();
+  runUntil(3000);
+  send("MODULES,13");
+  send("CFG,SYNC,8,3");
+  sendAt(3010, "GAME_START,300");
+  send("STAGE,SYNC");
+  CHECK(servoCmd() == usFor(0));
+  uint32_t t0 = 0;
+  ServoTrace tr;
+  (void)t0;
+  (void)rate;
+#if SYNC_SERVO_DEG_PER_S > 0
+  // 0 → 100：一輪最多走 rate/1000＋1 µs；整段時間＝距離／速度（誤差 2%）
+  send("LEVER,100");
+  t0 = millis();
+  const int dist = abs((int)usFor(100) - (int)usFor(0));
+  tr = traceServo(PIN_SERVO, (uint32_t)dist * 1000 / rate + 200, usFor(100));
+  CHECK(tr.maxStep1 <= rate / 1000 + 1 && !tr.detachedWhileMoving);
+  CHECK(tr.maxStep20 <= rate * 20 / 1000 + 1);
+  CHECK(servoCmd() == usFor(100));
+  uint32_t took = 0;
+  {   // 再走一次回到 0，量到達的時間
+    send("LEVER,0");
+    t0 = millis();
+    took = servoArrive(PIN_SERVO, usFor(0)) - t0;
+    uint32_t want = (uint32_t)dist * 1000 / rate;
+    CHECK(took + want / 50 >= want && took <= want + want / 50 + 2);
+  }
+  // 拉桿快速來回拉（每 60 ms 換一次 0／100）：指針照限速平順移動，不會跟著甩；途中不停送脈波
+  {
+    const char *lines[] = {"LEVER,100", "LEVER,0", "LEVER,100", "LEVER,0", "LEVER,100", "LEVER,0",
+                           "LEVER,100", "LEVER,0", "LEVER,100", "LEVER,0", "LEVER,55"};
+    uint32_t at[] = {1, 61, 121, 181, 241, 301, 361, 421, 481, 541, 601};
+    tr = traceServo(PIN_SERVO, 600 + (uint32_t)dist * 1000 / rate + 200, usFor(55), lines, at, 11);
+    CHECK(tr.maxStep1 <= rate / 1000 + 1 && tr.maxStep20 <= rate * 20 / 1000 + 1 && !tr.detachedWhileMoving);
+    CHECK(servoCmd() == usFor(55) && syncServoValue() == 55);
+  }
+  // 轉到一半換方向：從現在的位置往回走，不會先跳到原本的目標
+  runUntil(millis() + SYNC_SERVO_HOLD_MS + 50);
+  send("LEVER,100");
+  const uint32_t half = (uint32_t)abs((int)usFor(100) - (int)usFor(55)) * 1000 / rate / 2;
+  runUntil(millis() + half);
+  int mid = servoCmd();
+  CHECK(mid != usFor(55) && mid != usFor(100) && abs(mid - (int)usFor(55)) < abs((int)usFor(100) - (int)usFor(55)));
+  send("LEVER,0");
+  tr = traceServo(PIN_SERVO, (uint32_t)dist * 1000 / rate + 200, usFor(0));
+  CHECK(tr.maxStep1 <= rate / 1000 + 1 && servoCmd() == usFor(0));
+  // 轉動中一直收到一樣的 LEVER：不重設、照常走
+  send("LEVER,100");
+  runUntil(millis() + half / 2);
+  int a = servoCmd();
+  send("LEVER,100");
+  runUntil(millis() + half / 2);
+  CHECK(abs((int)usFor(100) - (int)servoCmd()) < abs((int)usFor(100) - a));
+  // DUMP 的 servo= 是目標
+  CHECK(send("DUMP").find(",servo=100,pulse=1,") != std::string::npos);
+  CHECK(servoArrive(PIN_SERVO, usFor(100)) != NO_ARRIVE);
+  // 長時間沒呼叫（不會發生，保險）：一次最多補 1 秒的距離
+  send("LEVER,0");
+  mock::now_ms += 60000;
+  loop();
+  CHECK(usFor(100) - servoCmd() <= rate + 1);
+#endif
+  send("STAGE,IDLE");
+  runUntil(millis() + 8000);
+  CHECK(servoCmd() == usFor(0) && (SYNC_SERVO_HOLD_MS == 0 || !syncServoActive()));
+
+#if ENABLE_FINALE
+  // 開機：SG90 馬上到刻度 0，門鎖等 KEYBOX_BOOT_DELAY_MS 才動（兩顆不同時起動）
+  mock::servo_attach_us[PIN_KEYBOX_SERVO] = 0;
+  boot();
+  CHECK(syncServoActive() && (KEYBOX_BOOT_DELAY_MS == 0 || !finaleLockActive()));
+  while ((int32_t)mock::now_ms + 1 < (int32_t)KEYBOX_BOOT_DELAY_MS) {   // 每 1 ms 一輪，跑到差 1 ms
+    mock::now_ms += 1;
+    loop();
+  }
+  CHECK(KEYBOX_BOOT_DELAY_MS == 0 || !finaleLockActive());
+  mock::now_ms += 1;
+  loop();
+  CHECK(finaleLockActive() && mock::servo_attach_us[PIN_KEYBOX_SERVO] == degUs(KEYBOX_LOCKED_DEG));
+  runUntil(3000);
+#if KEYBOX_SERVO_DEG_PER_S > 0
+  // 解鎖：照 KEYBOX_SERVO_DEG_PER_S 慢慢轉（90° 約 1 秒），提示音在開始轉時就響
+  const int krate = servoDegPerSToUs(KEYBOX_SERVO_DEG_PER_S);
+  send("MODULES,13");
+  sendAt(3010, "GAME_START,300");
+  send("STAGE,UNLOCK");
+  send("STAGE,FINAL");
+  CHECK(finaleUnlocked() && finaleLockActive());
+  t0 = millis();
+  const int kdist = abs((int)degUs(KEYBOX_UNLOCKED_DEG) - (int)degUs(KEYBOX_LOCKED_DEG));
+  tr = traceServo(PIN_KEYBOX_SERVO, (uint32_t)kdist * 1000 / krate + 100, degUs(KEYBOX_UNLOCKED_DEG));
+  CHECK(tr.maxStep1 <= krate / 1000 + 1 && !tr.detachedWhileMoving);
+  CHECK(lockCmd() == degUs(KEYBOX_UNLOCKED_DEG));
+#if KEYBOX_SERVO_HOLD_MS > 0
+  runUntil(millis() + KEYBOX_SERVO_HOLD_MS + 50);
+  CHECK(!finaleLockActive());
+#endif
+#endif
+  send("STAGE,IDLE");
+  runUntil(millis() + 3000);
+#endif
+}
+#endif
+
 int main() {
   test_boot_and_hello();
   test_errors();
@@ -1575,8 +2105,20 @@ int main() {
 #if ENABLE_WIRES
   test_wires();
 #endif
+#if ENABLE_FINALE
+  test_finale();
+#endif
+#if ENABLE_COUNTDOWN
+  test_sound_shapes();
+  test_sound_events();
+  test_countdown_ticks();
+#if ENABLE_SYNC
+  test_sync_align_sound();
+#endif
+#endif
 #if ENABLE_SYNC
   test_sync();
+  test_servo_rate();
 #endif
 #if ENABLE_MATRIX
   test_matrix_recover();

@@ -169,6 +169,12 @@ class SerialLink:
     開機程式：停送（丟掉佇列）、關掉序列埠、馬上重新開，之後照開埠流程（等 boot_wait、
     HELLO、握手），game.py 收到 LinkStatus 斷線／連上，連上時補送整局。
     探測的 HELLO／ACK,HELLO 每 2 秒一次，只在 --log-level DEBUG 時印。
+
+    開埠後的 boot_wait 期間 send() 一律不收（回傳 False）：Mega 剛重開、還在開機程式，
+    這時收到任何資料都可能卡住（4.1「這段時間什麼都不送」）。遊戲邏輯在這段時間要送的行
+    （LEVER、STRIKE、開局資料……）直接丟掉，握手完成後 game.py 會補送整局。
+    探測開著時，握手（送 HELLO 起）超過 probe_timeout 秒還沒收到 ACK,HELLO，也當作卡住、
+    重新開埠：開埠時 Mega 又重開了一次（例如電壓不穩），握手的 HELLO 每秒一行會讓它一直卡著。
     """
 
     def __init__(
@@ -200,6 +206,7 @@ class SerialLink:
         self.probe_timeout = probe_timeout
         self.ready = False
         self.reopens = 0  # 因為探測逾時重新開埠的次數（log、測試用）
+        self._booting = False  # 開埠後、送出第一個握手 HELLO 之前（boot_wait）：什麼都不送
         self._events = events
         self._ser = None
         # 送出佇列：(一行, 是不是探測)；探測的 HELLO 只在 DEBUG 印
@@ -214,8 +221,9 @@ class SerialLink:
         self._writer.start()
 
     def send(self, line: str, quiet: bool = False) -> bool:
-        """放進送出佇列；序列埠沒開時回傳 False（丟掉）。quiet：只在 DEBUG 印（探測用）。"""
-        if self._ser is None:
+        """放進送出佇列；序列埠沒開、或開埠後還在 boot_wait 時回傳 False（丟掉）。
+        quiet：只在 DEBUG 印（探測用）。"""
+        if self._ser is None or self._booting:
             return False
         self._outq.put((line, quiet))
         return True
@@ -274,6 +282,7 @@ class SerialLink:
                 continue
             warned = False
             log.info("%s 已開啟 %s", self.name, self.url)
+            self._booting = self.handshake  # 先擋住，再讓 send() 看得到這個序列埠
             self._ser = ser
             reopen_now = False
             try:
@@ -289,6 +298,7 @@ class SerialLink:
                 log.exception("%s 讀取時發生錯誤，關閉後重連", self.name)
             finally:
                 self._ser = None
+                self._booting = False
                 self._drop_pending()
                 try:
                     ser.close()
@@ -305,13 +315,20 @@ class SerialLink:
         next_hello = time.monotonic() + self.boot_wait
         probing = self.handshake and self.probe_interval > 0
         next_probe = last_ack = 0.0
+        hello_since: float | None = None  # 第一個握手 HELLO 送出的時間
         if not self.handshake:
             self._set_ready()
         while not self._stop.is_set():
             now = time.monotonic()
-            if not self.ready and now >= next_hello:
-                self.send("HELLO\n")
-                next_hello = now + self.hello_interval
+            if not self.ready:
+                if now >= next_hello:
+                    if hello_since is None:
+                        hello_since = now
+                        self._booting = False  # boot_wait 結束：從這個 HELLO 開始可以送
+                    self.send("HELLO\n")
+                    next_hello = now + self.hello_interval
+                if probing and hello_since is not None and now - hello_since > self.probe_timeout:
+                    raise _ProbeTimeout(f"握手 {now - hello_since:.1f} 秒沒收到 ACK,HELLO")
             if probing and self.ready:
                 if now - last_ack > self.probe_timeout:
                     raise _ProbeTimeout(f"{now - last_ack:.1f} 秒沒收到 ACK,HELLO")
@@ -335,7 +352,7 @@ class SerialLink:
                 # 握手後的 ACK,HELLO 是探測的回覆：只記時間，不交給 game.py
                 last_ack = time.monotonic()
         # Arduino 在遊戲中重開機時序列埠不會斷，這裡察覺不到；正常重開時 Arduino 會主動送
-        # HELLO（PROTOCOL v0.3），照一般訊息交給 game.py 補送整局。重開後卡在開機程式、
+        # HELLO（PROTOCOL 4.1），照一般訊息交給 game.py 補送整局。重開後卡在開機程式、
         # 送不出 HELLO 時，靠上面的探測逾時重新開埠（v0.5）。
 
     def _set_ready(self) -> None:

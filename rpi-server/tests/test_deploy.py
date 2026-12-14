@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import configparser
+import importlib.util
 import os
 import signal
 import socket
@@ -16,6 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVICE = ROOT / "deploy" / "cross-defuse.service"
+# server.py 一啟動就開序列埠（pyserial）；沒裝 pyserial 時子行程會在 import serial 失敗
+HAS_PYSERIAL = importlib.util.find_spec("serial") is not None
 
 
 def load_service() -> configparser.ConfigParser:
@@ -86,6 +89,7 @@ def wait_for(proc: subprocess.Popen, text: str, timeout: float = 10.0) -> str:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows 沒有 SIGTERM（systemd 只在樹莓派上）")
+@pytest.mark.skipif(not HAS_PYSERIAL, reason="沒裝 pyserial（pip install -r requirements-dev.txt）")
 def test_sigterm_stops_server_cleanly():
     with tempfile.TemporaryDirectory() as tmp:
         proc = start_server(write_config(Path(tmp), 0))
@@ -120,3 +124,14 @@ def test_port_in_use_says_stop_the_service():
     assert proc.returncode != 0
     assert f"開不了 UDP port {port}" in text
     assert "sudo systemctl stop cross-defuse" in text
+
+
+def test_config_example_is_the_demo_setting():
+    """助教照 README 複製範本就是 demo 設定：摩斯碼關（MODULES,13）、結尾開（A2）。"""
+    import yaml
+
+    from crossdefuse.game import GameConfig
+
+    cfg = yaml.safe_load((ROOT / "config.example.yaml").read_text(encoding="utf-8"))
+    g = GameConfig.from_config(cfg)
+    assert (g.morse, g.finale, g.enabled_mask) == (False, True, 13)

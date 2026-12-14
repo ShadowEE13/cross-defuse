@@ -8,7 +8,7 @@
 #include "config.h"
 #include "protocol.h"
 
-// PROTOCOL v0.3 3.1：倒數從 EXPLORE 跑到 FINAL
+// PROTOCOL 3.1：倒數從 EXPLORE 跑到 FINAL
 enum class Stage : uint8_t { IDLE, EXPLORE, SYNC, DEFUSE, UNLOCK, FINAL, OVER };
 
 // solved_mask／enabled_mask 的 bit（PROTOCOL 第 3 節）
@@ -30,7 +30,7 @@ enum : uint16_t {
   EV_STAGE      = 1 << 6,   // 階段改變（STAGE，或 STATE 帶來不同的階段）
   EV_STATE      = 1 << 7,
   EV_STRIKE     = 1 << 8,   // 失誤數改變（STRIKE，或 STATE 帶來不同的失誤數）：顯示要更新
-  //               1 << 9   v0.3 的 EV_TRAP（v0.4 刪掉 TRAP 訊息，④ 清掉）
+  //               1 << 9   v0.3 的 EV_TRAP（④ 刪掉）；⑧ 試過的平台移動音效（12/3 拿掉）
   EV_GAME_OVER  = 1 << 10,
   EV_LEVER      = 1 << 11,
   EV_STRIKE_ALERT = 1 << 12, // 收到 STRIKE 指令：蜂鳴器要響（STATE 補上的失誤數不響，避免重開機後亂響）
@@ -62,7 +62,7 @@ struct GameState {
   bool buttonHold;          // true＝長按（HOLD）、false＝短按（TAP），樹莓派依序號第一位決定
   char buttonColor;         // 'R' 'B' 'Y' 'W'
   uint8_t buttonDigit;      // 0–9
-  char morseWord[MORSE_WORD_MAX + 1];
+  char morseWord[MORSE_WORD_MAX + 1];   // 摩斯碼未實作（12/8 砍）：CFG,MORSE 照協定解析、存起來，沒有模組用
   uint8_t morsePos;         // 0–7
   uint8_t syncKnobTarget;   // 刻度 1–8
   uint8_t syncLeverTarget;  // 刻度 1–8（顯示在 LCD）

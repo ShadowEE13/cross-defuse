@@ -3,8 +3,11 @@ using UnityEngine;
 // 在電腦畫面顯示倒數連線狀態和 Start／Reset 按鈕。
 // RequireComponent 讓 Unity 確保同一個物件上有負責收送指令的 ServerCountdown。
 [RequireComponent(typeof(ServerCountdown))]
-public sealed class DesktopRoundControls : MonoBehaviour
+public sealed partial class DesktopRoundControls : MonoBehaviour
 {
+    private const string PhysicalResetInstructions =
+        "Reconnect any removed wires. If the key box opened, turn the key OFF, put it back and close the door.";
+
     // enum 定義有限的選項。None 表示沒有動作，Start 表示開局，Reset 表示重設。
     private enum RoundAction
     {
@@ -24,6 +27,10 @@ public sealed class DesktopRoundControls : MonoBehaviour
     {
         // Awake 是 Unity 初始化時呼叫的方法。GetComponent 從同一個物件取得指定型別的元件。
         server = GetComponent<ServerCountdown>();
+        // 倒數跟著頭走，電腦接頭盔（Link）和頭盔單機版都一樣，所以不分平台都移到視野下緣。
+        PlaceCountdown();
+        if (Application.platform == RuntimePlatform.Android)
+            CreateQuestPanel();
     }
 
     // 元件停用時清掉待確認的動作，下次啟用會從一般按鈕畫面開始。
@@ -35,6 +42,9 @@ public sealed class DesktopRoundControls : MonoBehaviour
     // Unity 會呼叫 OnGUI 繪製這個介面和處理按鈕輸入，同一幀可能因不同 GUI 事件呼叫多次。
     private void OnGUI()
     {
+        if (Application.platform == RuntimePlatform.Android)
+            return;
+
         // margin 是畫面邊距，單位為像素。const 表示數值固定。
         const float margin = 16f;
         // width 存放面板寬度。Mathf.Min 取兩個值中較小的，最多 340 像素，窄視窗則保留左右邊距。
@@ -52,9 +62,11 @@ public sealed class DesktopRoundControls : MonoBehaviour
         // 確認畫面和同步鎖需要多幾行文字，因此面板高度會隨顯示內容調整。
         float height = 72f;
         if (confirming)
-            height = 142f;
+            height = 160f;
         else if (server.Stage == "SYNC")
             height = 164f;
+        else if (server.Stage == "UNLOCK")
+            height = 108f;
 
         var panel = new Rect(margin, margin, width, height);
         // BeginArea 到 EndArea 之間的介面元素會排在這個面板裡。
@@ -67,6 +79,8 @@ public sealed class DesktopRoundControls : MonoBehaviour
             DrawControls();
             if (server.Stage == "SYNC")
                 DrawSyncControls();
+            else if (server.Stage == "UNLOCK")
+                DrawUnlockControls();
         }
         GUILayout.EndArea();
     }
@@ -88,6 +102,12 @@ public sealed class DesktopRoundControls : MonoBehaviour
                 return "Sync lock: align the knob and lever";
             case "DEFUSE":
                 return "Sync unlocked: pull the correct wire";
+            case "UNLOCK":
+                return server.IsUnlockLeverPulled
+                    ? "Exit lever pulled: opening the key box..."
+                    : "Exit lever unlocked: pull it down";
+            case "FINAL":
+                return "Key box open: turn the key ON";
             case "OVER":
                 return server.RoundResult ?? "Round over: waiting for result...";
             default:
@@ -97,12 +117,9 @@ public sealed class DesktopRoundControls : MonoBehaviour
 
     private void DrawSyncControls()
     {
-        // VR 顯示實體旋鈕的目標，讓兩位玩家交換資訊。拉桿目標由實體 LCD 顯示。
-        string target = server.PotTarget?.ToString() ?? "--";
-        string current = server.PotPosition.HasValue
-            ? $"{server.PotPosition.Value * 9f / 100f:0.0}"
-            : "--";
-        GUILayout.Label($"Physical knob: {current}   Target: {target}", wrappedLabel);
+        // 旋鈕目標和實體旋鈕的指針只畫在 VR 門上（SyncDial），讓 VR 玩家讀給實體玩家聽。
+        // 電腦畫面不顯示，避免旁邊的實體玩家直接看到答案。拉桿目標由實體 LCD 顯示。
+        GUILayout.Label("Knob target and pointer: on the VR door", wrappedLabel);
 
         // Slider 使用與封包相同的 0～100，畫面把它換算成 0～9 的刻度。
         GUILayout.Label($"Lever: {server.LeverPosition * 9f / 100f:0.0} (0–9)", wrappedLabel);
@@ -112,6 +129,13 @@ public sealed class DesktopRoundControls : MonoBehaviour
         GUI.enabled = wasEnabled;
         if (server.CanMoveLever)
             server.SetLeverPosition(Mathf.RoundToInt(position));
+    }
+
+    private void DrawUnlockControls()
+    {
+        // 沒戴頭盔測試或 VR 抓不到拉桿時的備用鍵，效果跟在 VR 裡把出口拉桿拉到底一樣。
+        if (DrawButton("Pull exit lever", server.CanPullUnlockLever))
+            server.SetUnlockPull(100);
     }
 
     // 把 Start、Reset 排在同一列。按鈕可用性由 ServerCountdown 提供，點擊後交給 Request。
@@ -125,11 +149,12 @@ public sealed class DesktopRoundControls : MonoBehaviour
         GUILayout.EndHorizontal();
     }
 
-    // 提示玩家把拔掉的線插回去，並在有拿出鑰匙時把鑰匙放回原位。
+    // 提示玩家把拔掉的線插回去；有開過鑰匙盒時，鑰匙轉回 OFF、放回盒裡並把小門關好（PROTOCOL 4.8）。
+    // 回到 IDLE 或收到 GAME_START 時門鎖就會鎖上，門沒關好會鎖不進門勾。
     private void DrawConfirmation()
     {
         GUILayout.Label(
-            "Reconnect any removed wires. If the key compartment opened, turn the key OFF and return it.",
+            PhysicalResetInstructions,
             wrappedLabel);
 
         // canConfirm 存放確認按鈕能不能按。根據原本按的是 Start 或 Reset，重新查看對應的可用條件。
@@ -137,11 +162,17 @@ public sealed class DesktopRoundControls : MonoBehaviour
         GUILayout.BeginHorizontal();
         // && 會先檢查有沒有按下 Confirm，按下才呼叫 Send。true 表示玩家確認已復位。
         // 指令成功排入傳送才清掉確認畫面。按 Cancel 則直接清掉待確認動作。
-        if (DrawButton("Confirm", canConfirm) && Send(pendingConfirmation, true))
-            pendingConfirmation = RoundAction.None;
+        if (DrawButton("Confirm", canConfirm))
+            ConfirmRequest();
         if (DrawButton("Cancel", true))
             pendingConfirmation = RoundAction.None;
         GUILayout.EndHorizontal();
+    }
+
+    private void ConfirmRequest()
+    {
+        if (pendingConfirmation != RoundAction.None && Send(pendingConfirmation, true))
+            pendingConfirmation = RoundAction.None;
     }
 
     // action 存放玩家剛點的動作。需要復位確認時先記住它，等 Confirm 再送。

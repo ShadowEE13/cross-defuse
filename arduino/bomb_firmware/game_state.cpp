@@ -106,7 +106,7 @@ static bool handleCfg(Msg &m) {
     G.buttonDigit = (uint8_t)b;
     G.cfgMask |= CFG_BUTTON;
 
-  } else if (is(mod, PSTR("MORSE"))) {
+  } else if (is(mod, PSTR("MORSE"))) {   // 摩斯碼未實作：協定還有這個指令，照格式檢查、存起來（demo 時樹莓派不會送）
     if (m.argc != 4 || !toInt(m.argv[3], 0, MORSE_POSITIONS - 1, b)) return false;
     size_t n = strlen(m.argv[2]);
     if (n < 1 || n > MORSE_WORD_MAX) return false;

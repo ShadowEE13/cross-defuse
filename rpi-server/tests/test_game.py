@@ -21,8 +21,9 @@ def lines(out, dest=None):
 
 
 def connected(cfg=None, now=0.0):
-    """PC 和 Arduino 都連上的 Game。"""
-    g = Game(cfg or GameConfig(debug=True))
+    """PC 和 Arduino 都連上的 Game。沒給設定時用五個模組都開（摩斯碼開）的完整版，
+    摩斯碼相關的規則才測得到；demo 設定（摩斯碼關、程式預設）另外測。"""
+    g = Game(cfg or GameConfig(debug=True, morse=True))
     g.handle(PC, msg("HELLO"), now)
     g.on_link(ARDUINO, True, now)
     g.tick(now)  # 把握手後第一次的 STATE 送掉
@@ -111,7 +112,7 @@ def test_start_sends_ack_modules_and_game_start_to_both():
 def test_start_works_without_debug_flag_and_with_unix_ms_seq():
     g = connected(GameConfig(debug=False))
     out = g.handle(PC, msg("START,1795680000123"), 0.0)  # Unity 真正的 seq 長這樣（64-bit）
-    assert lines(out, PC)[:2] == ["ACK,1795680000123", "MODULES,15"]
+    assert lines(out, PC)[:2] == ["ACK,1795680000123", "MODULES,13"]   # 程式預設摩斯碼關
     assert g.stage == EXPLORE
 
 
@@ -437,12 +438,29 @@ def test_sync_cache_cleared_on_arduino_hello_start_reset_and_reconnect():
     assert (g.last_lever_sent, g.latest_pot) == (None, None)
 
 
+def test_morse_defaults_off_when_config_omits_it():
+    """12/8 砍摩斯碼：設定檔漏寫 features.morse 時也要當作關（A1）。開著的話會送 MODULES,15，
+    永遠等不到 SOLVED,MORSE、進不了 SYNC。"""
+    assert GameConfig().morse is False
+    g = Game(GameConfig.from_config({"game": {}}))          # 設定檔完全沒有 features
+    g.handle(PC, msg("HELLO"), 0.0)
+    g.on_link(ARDUINO, True, 0.0)
+    out = g.handle(PC, msg("START,1000"), 0.0)
+    assert lines(out, ARDUINO)[0] == "MODULES,13"
+    assert not any(line.startswith("CFG,MORSE") for line in lines(out, ARDUINO))
+    assert sorted(g.gmap.clues) == [1]                       # 地圖只有按鈕的線索
+    # 只解按鈕、走到出口就進 SYNC
+    g.pos = g.gmap.exit
+    out = g.handle(ARDUINO, msg("SOLVED,1,BUTTON"), 1.0)
+    assert ("arduino", "STAGE,SYNC") in lines(out) and g.stage == SYNC
+
+
 # --- 設定檔 -----------------------------------------------------------------------
 
 
 def test_config_defaults_and_new_keys():
     c = GameConfig.from_config({})
-    assert (c.morse, c.finale, c.trap_cooldown_ms) == (True, False, 2000)
+    assert (c.morse, c.finale, c.trap_cooldown_ms, c.enabled_mask) == (False, False, 2000, 13)
     c = GameConfig.from_config({"features": {"morse": False, "finale": True},
                                 "trap": {"cooldown_ms": 1500}})
     assert (c.morse, c.finale, c.trap_cooldown_ms, c.enabled_mask) == (False, True, 1500, 13)
@@ -656,7 +674,7 @@ def test_config_platform_input_and_move_time():
 
 
 def test_start_sends_cfg_for_enabled_modules_in_order():
-    g = started()  # 程式預設 morse 開
+    g = started()  # 測試的完整版：摩斯碼開
     names = [line.split(",")[1] for line in setup(g) if line.startswith("CFG,")]
     assert names == ["SERIAL", "BUTTON", "MORSE", "SYNC", "WIRES"]
     g = started(GameConfig(morse=False))

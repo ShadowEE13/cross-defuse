@@ -7,6 +7,7 @@
 #include "input.h"
 #include "panel_text.h"
 #include "protocol.h"
+#include "sound.h"
 
 static DebouncedInput btn_;
 // 只認「模組有效時剛按下」的那一下（fell）：開局前就按著、或常閉的線斷了一直讀成按著，都沒有新的 fell，
@@ -23,7 +24,7 @@ static void rgbWrite(bool r, bool g, bool b) {
   digitalWrite(PIN_RGB_B, b ? on : off);
 }
 
-static char rgbShown_ = '?';       // 燈條現在的顏色（0＝不亮）：沒變就不寫腳位
+static char rgbShown_ = '?';       // RGB LED 現在的顏色（0＝不亮）：沒變就不寫腳位
 
 static void rgbShow(char color) {
   if (color == rgbShown_) return;
@@ -55,6 +56,7 @@ static void judge(uint32_t now) {
   }
   if (ok) {
     proto::sendSolved(MOD_NAME_BUTTON);
+    soundPlay(Sound::BUTTON_OK, now);   // 兩音上升（失敗的音效等樹莓派的 STRIKE）
     solvedLocal_ = true;
   } else {
     proto::sendFail(MOD_NAME_BUTTON);
@@ -63,7 +65,7 @@ static void judge(uint32_t now) {
 
 void buttonBegin() {
   btn_.begin(PIN_BIG_BUTTON, DEBOUNCE_MS, BIG_BUTTON_NC);
-  // 先寫「不亮」的電位再設成 OUTPUT：共陽 LED 的話，pinMode 預設輸出 LOW 會讓燈條在開機時閃一下
+  // 先寫「不亮」的電位再設成 OUTPUT：共陽 LED 的話，pinMode 預設輸出 LOW 會讓 RGB LED 在開機時閃一下
   rgbShown_ = '?';
   rgbShow(0);
   pinMode(PIN_RGB_R, OUTPUT);
