@@ -265,7 +265,7 @@ Arduino 的點矩陣顯示（MAX7219 的亮度是整片共用的，所以只能�
   - 距離上一次算失誤的 `FAIL,TRAP` 超過 `trap.cooldown_ms`（`config.yaml`，預設 2000 ms）才算：失誤 +1、送 `STRIKE` 給 Arduino。不到冷卻時間就只回 `ACK`。冷卻是保險，Unity 的無敵時間出錯時也不會一下扣兩次。新的一局開始時冷卻歸零。
   - 平台不退回、不送 `POS`。
 - v0.3 的 `TRAP` 訊息和 `trap.challenge_ms`、`trap.grace_ms` 都已刪除。
-- 樹莓派把 `DIR` 和信心值達門檻（TODO）的 `KW` 當成同一種方向輸入。要用哪一種由 `config.yaml` 的 `features.platform_input` 決定（`buttons` 或 `voice`），另一種來源的訊息直接忽略。
+- 樹莓派把 `DIR` 和信心值達門檻（門檻未定；MAX78000 語音控制沒有實作）的 `KW` 當成同一種方向輸入。要用哪一種由 `config.yaml` 的 `features.platform_input` 決定（`buttons` 或 `voice`），另一種來源的訊息直接忽略。
 - VR 玩家在平台上用搖桿走動、轉視角，是 Unity 自己處理的，不經過樹莓派。
 
 ### 4.6 同步鎖
