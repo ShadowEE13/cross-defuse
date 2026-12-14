@@ -14,6 +14,7 @@ public sealed class GameFeedback : MonoBehaviour
     private const float SolvedVolume = 0.7f;
     private const float DoorVolume = 0.7f;
     private const float LeverVolume = 0.8f;
+    private const float CageVolume = 0.8f;
     private const float ExplosionVolume = 1f;
     private const float DefusedVolume = 0.8f;
     private const float StartVolume = 0.55f;
@@ -37,7 +38,7 @@ public sealed class GameFeedback : MonoBehaviour
     private AudioSource effects;
     private AudioSource drone;
     private AudioSource move;
-    private AudioClip strike, solved, door, lever, explosion, defused, roundStart, arrive, click, heartbeat;
+    private AudioClip strike, solved, door, lever, explosion, defused, roundStart, arrive, click, heartbeat, cageUnlock;
 
     // 上一幀看到的狀態。haveBaseline 是 false（剛啟動、斷線後重新連上）時只記下來，不播聲音、不震動，
     // 中途連上時才不會把已經發生的失誤、解開當成新的事件。
@@ -78,6 +79,8 @@ public sealed class GameFeedback : MonoBehaviour
         arrive = Load("arrive");
         click = Load("ui_click");
         heartbeat = Load("heartbeat");
+        // 密室版：DEFUSE→UNLOCK 房間 2 的籠子打開。
+        cageUnlock = Load("cage_unlock");
 
         // 一般音效和環境音都是 2D（不分方向），平台移動聲掛在平台上（3D，從腳下傳來）。
         effects = CreateSource(gameObject, null, false, 0f);
@@ -166,6 +169,8 @@ public sealed class GameFeedback : MonoBehaviour
             Play(arrive, ArriveVolume);
         else if (to == "DEFUSE" && from == "SYNC")
             Play(door, DoorVolume);
+        else if (to == "UNLOCK" && from == "DEFUSE")
+            Play(cageUnlock, CageVolume);
         else if (to == "IDLE")
             resultPlayed = false;
 
@@ -179,6 +184,9 @@ public sealed class GameFeedback : MonoBehaviour
         if (won)
         {
             Play(defused, DefusedVolume);
+            // 密室版：房間 2 後牆滑開，配上開門聲。
+            if (EscapeRoom.IsActive)
+                Play(door, DoorVolume);
             StartCoroutine(DoublePulse());
         }
         else

@@ -1,4 +1,4 @@
-"""產生 VR 端用的貼圖（Cross Defuse，Unity 美術包 ①）。
+"""產生 VR 端用的貼圖（Cross Defuse，Unity 美術包 ①、密室版）。
 
 用法（在 repo 根目錄）：
     python unity/tools/generate_textures.py
@@ -128,8 +128,84 @@ def abyss_glow() -> None:
     save("abyss_glow.png", rgb)
 
 
+# ---------- 密室版（feature/vr-escape-room） ----------
+
+def wall_panel() -> None:
+    """密室牆面：深色鋼板，一張圖代表 2×2 m，1 m 一道接縫、四角螺絲、中間一條橫向加強肋。"""
+    size = 512
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) + 0.5
+    rgb = np.array([0.20, 0.21, 0.24], np.float32) * (0.85 + 0.3 * smooth_noise(size, size, 48))[..., None]
+    rgb += brushed(size, size, 0.008)[..., None]
+    # 每塊板子亮度稍微不同。
+    half = size // 2
+    for i in range(2):
+        for j in range(2):
+            rgb[j * half:(j + 1) * half, i * half:(i + 1) * half] *= 0.92 + 0.16 * RNG.random()
+    # 接縫：每 256 像素一條暗線，旁邊一條亮邊。
+    seam_x = np.minimum(x % half, half - x % half)
+    seam_y = np.minimum(y % half, half - y % half)
+    seam = np.clip(1.5 - np.minimum(seam_x, seam_y), 0.0, 1.0)
+    rgb *= (1 - 0.75 * seam)[..., None]
+    rgb += (0.05 * np.clip(2.5 - np.abs(np.minimum(seam_x, seam_y) - 3.0), 0.0, 1.0))[..., None]
+    # 加強肋：每塊板子中間一條橫的亮暗線。
+    rib = (y % half) - half / 2
+    rgb += (0.04 * np.clip(1.5 - np.abs(rib + 2), 0, 1) - 0.05 * np.clip(1.5 - np.abs(rib - 2), 0, 1))[..., None]
+    bolts = []
+    for i in range(2):
+        for j in range(2):
+            for bx in (16, half - 16):
+                for by in (16, half - 16):
+                    bolts.append((i * half + bx, j * half + by))
+    mask = circles(size, size, bolts, 5.0)[..., None]
+    rgb = rgb * (1 - mask) + np.array([0.36, 0.37, 0.40]) * mask
+    save("wall_panel.png", rgb)
+
+
+def door_panel() -> None:
+    """出口門：較亮的鋼板、橫向條紋、中間一條縫（像兩扇），下緣黃黑警示帶。"""
+    width, height = 256, 512
+    y, x = np.mgrid[0:height, 0:width].astype(np.float32) + 0.5
+    rgb = np.array([0.30, 0.31, 0.34], np.float32) * (0.9 + 0.2 * smooth_noise(height, width, 48))[..., None]
+    rgb += brushed(height, width, 0.01)[..., None]
+    ribs = (y % 48) < 4
+    rgb = np.where(ribs[..., None], rgb * 0.7, rgb)
+    rgb *= (1 - 0.8 * np.clip(2.0 - np.abs(x - width / 2), 0, 1))[..., None]
+    rgb += 0.06 * rect_line(height, width, 6.0, 4.0)[..., None]
+    band = y > height * 0.86
+    stripe = ((x + y) / 32.0) % 2 < 1
+    hazard = np.where(stripe[..., None], np.array([0.95, 0.72, 0.08]), np.array([0.06, 0.06, 0.06]))
+    rgb = np.where(band[..., None], hazard, rgb)
+    save("door_panel.png", rgb)
+
+
+def hazard_stripes() -> None:
+    """門框、警告牌外框用的黃黑斜紋（可以重複）。"""
+    size = 128
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) + 0.5
+    stripe = ((x + y) / 32.0) % 2 < 1
+    rgb = np.where(stripe[..., None], np.array([0.95, 0.72, 0.08]), np.array([0.06, 0.06, 0.06]))
+    rgb = rgb * (0.9 + 0.12 * smooth_noise(size, size, 16))[..., None]
+    save("hazard_stripes.png", rgb)
+
+
+def laser_glow() -> None:
+    """雷射光束的橫切面：中間一條亮芯、兩邊柔和的光暈（白色，顏色由材質決定）。V 方向是光束寬度。"""
+    width, height = 8, 64
+    v = (np.arange(height, dtype=np.float32) + 0.5) / height - 0.5
+    core = np.exp(-(v / 0.06) ** 2)
+    halo = 0.35 * np.exp(-(v / 0.22) ** 2)
+    value = np.clip(core + halo, 0, 1)
+    value[0] = value[-1] = 0.0
+    rgb = np.repeat(np.repeat(value[:, None, None], width, axis=1), 3, axis=2)
+    save("laser_glow.png", rgb)
+
+
 if __name__ == "__main__":
     tile_plate()
     board_metal()
     platform_plate()
     abyss_glow()
+    wall_panel()
+    door_panel()
+    hazard_stripes()
+    laser_glow()

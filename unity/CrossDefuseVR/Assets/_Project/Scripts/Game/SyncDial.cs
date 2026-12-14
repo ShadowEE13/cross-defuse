@@ -11,6 +11,8 @@ public sealed class SyncDial : MonoBehaviour
     // 刻度盤圓心相對 SyncLock（拉桿支點）的位置：往上 0.55 m、往前 0.9 m，拉桿在門的前面。
     // 換算成平台中心是 (0, 1.5, 1.55)。SyncLock 降低後把門抬高，刻度 0～9 高過拉桿頂端，看刻度時拉桿不會擋住。
     private static readonly Vector3 DialOffset = new Vector3(0f, 0.55f, 0.9f);
+    // 密室版：拉桿在牆上的控制台，刻度盤貼在控制台上方的牆上（支點往上 0.6 m、往牆 0.27 m，門板背面貼齊牆面）。
+    private static readonly Vector3 WallDialOffset = new Vector3(0f, 0.6f, 0.27f);
     private const int Steps = 9;
     private const float DegreesPerStep = 20f;
     private const float TickRadius = 0.29f;
@@ -106,6 +108,9 @@ public sealed class SyncDial : MonoBehaviour
             needleShown = false;
             return;
         }
+
+        // 密室是在場景載入後才掛上的，所以每次顯示時才決定刻度盤放平台前面還是牆上。
+        door.transform.localPosition = EscapeRoom.IsActive ? WallDialOffset : DialOffset;
 
         // PotTarget 是 1～8，還沒收到 CFG,SYNC 時是 null（ServerCountdown 會用 HELLO 補抓）。
         int target = server.PotTarget ?? 0;

@@ -22,6 +22,8 @@ public sealed class PuzzleClues : MonoBehaviour
     [SerializeField] private TextMeshPro wireClue;
 
     private MapGrid mapGrid;
+    // PrepareText 算好的按鈕線索大小。密室版貼到牆上時以它為準等比例縮小。
+    private Vector3 buttonClueScale = Vector3.one;
 
     private void Awake()
     {
@@ -34,6 +36,7 @@ public sealed class PuzzleClues : MonoBehaviour
         }
 
         PrepareText(buttonClue);
+        buttonClueScale = buttonClue.transform.localScale;
         if (wireClue != null)
             PrepareText(wireClue);
     }
@@ -82,6 +85,23 @@ public sealed class PuzzleClues : MonoBehaviour
             metal != null ? Color.white : PanelColor, metal);
     }
 
+    private void PlaceButtonClue(Vector3 cellCenter)
+    {
+        Vector3 position = cellCenter + ClueOffset;
+        float fit = 1f;
+        // 密室版：線索格在第 0 列時，牌子會跑到最上面那面牆後面。改貼在牆前，
+        // 依離平台的距離等比例縮小，看起來跟原本差不多大。
+        float wallLimit = EscapeRoom.FarZ - 0.08f;
+        if (EscapeRoom.IsActive && position.z > wallLimit)
+        {
+            fit = Mathf.Clamp((wallLimit - cellCenter.z) / ClueOffset.z, 0.5f, 1f);
+            position.z = wallLimit;
+        }
+
+        buttonClue.transform.SetPositionAndRotation(position, Quaternion.identity);
+        buttonClue.transform.localScale = buttonClueScale * fit;
+    }
+
     private void LateUpdate()
     {
         bool visible = false;
@@ -92,7 +112,7 @@ public sealed class PuzzleClues : MonoBehaviour
             float z = platform.position.z - center.z;
             visible = x * x + z * z <= ReadDistance * ReadDistance;
             if (visible)
-                buttonClue.transform.SetPositionAndRotation(center + ClueOffset, Quaternion.identity);
+                PlaceButtonClue(center);
         }
 
         if (buttonClue.gameObject.activeSelf != visible)
@@ -104,7 +124,13 @@ public sealed class PuzzleClues : MonoBehaviour
         // 在 DEFUSE 時平台已經停在出口，所以用平台的位置定位拔線表。
         bool showWireClue = server.Stage == "DEFUSE";
         if (showWireClue)
-            wireClue.transform.SetPositionAndRotation(platform.position + WireClueOffset, Quaternion.identity);
+        {
+            // 密室版：拔線表掛在房間 2 的後牆（門滑開後走進去看）；沒有密室時照原本放在平台前方。
+            Vector3 position = EscapeRoom.TryGetWireBoardPosition(out Vector3 board)
+                ? board
+                : platform.position + WireClueOffset;
+            wireClue.transform.SetPositionAndRotation(position, Quaternion.identity);
+        }
         if (wireClue.gameObject.activeSelf != showWireClue)
             wireClue.gameObject.SetActive(showWireClue);
     }

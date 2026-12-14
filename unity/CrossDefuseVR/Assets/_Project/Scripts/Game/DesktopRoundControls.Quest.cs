@@ -20,6 +20,10 @@ public sealed partial class DesktopRoundControls
     private const float HudPanelPadding = 32f;
     private const float HudPanelScale = 0.0012f;
     private const float HudFontSize = 22f;
+    // 密室版：靠牆時倒數和面板會被牆擋住。沿著視線量到牆的距離，太近就拉到牆前 WallMargin 的地方，
+    // 同時等比例縮小，看起來一樣大；最多縮到原本距離的 MinWallFraction。
+    private const float WallMargin = 0.08f;
+    private const float MinWallFraction = 0.3f;
 
     private Canvas questPanel;
     private RectTransform questPanelRect;
@@ -31,12 +35,44 @@ public sealed partial class DesktopRoundControls
     private Button questCancel;
     // 目前排版是不是遊戲中的單行提示。null 表示還沒排過。
     private bool? questHudLayout;
+    // 倒數和面板沒有靠牆時的位置、大小（SetQuestLayout、PlaceCountdown 設定），LateUpdate 依牆的距離調整。
+    private Camera hudCamera;
+    private Vector3 countdownScale = Vector3.one;
+    private Vector3 questNominalPosition;
+    private Vector3 questNominalScale = Vector3.one;
 
     // 倒數文字就是這個物件本身（Main Camera 的子物件）。場景裡的位置會被這裡蓋掉，要調位置改上面的常數。
     private void PlaceCountdown()
     {
         transform.localPosition = CountdownPosition;
         GetComponent<TextMeshPro>().fontSize = CountdownFontSize;
+        hudCamera = GetComponentInParent<Camera>();
+        countdownScale = transform.localScale;
+    }
+
+    private void LateUpdate()
+    {
+        if (hudCamera == null)
+            return;
+
+        FitInFrontOfWalls(transform, CountdownPosition, countdownScale);
+        if (questPanel != null && questHudLayout.HasValue)
+            FitInFrontOfWalls(questPanelRect, questNominalPosition, questNominalScale);
+    }
+
+    // item 是相機的子物件。沒有密室或前面沒有牆時，位置、大小就是原本的值。
+    private void FitInFrontOfWalls(Transform item, Vector3 localPosition, Vector3 localScale)
+    {
+        float wanted = localPosition.magnitude;
+        if (wanted <= 0f)
+            return;
+
+        Transform view = hudCamera.transform;
+        Vector3 direction = view.TransformDirection(localPosition / wanted);
+        float clear = EscapeRoom.ClearDistance(view.position, direction, wanted + WallMargin) - WallMargin;
+        float fraction = Mathf.Clamp(clear / wanted, MinWallFraction, 1f);
+        item.localPosition = localPosition * fraction;
+        item.localScale = localScale * fraction;
     }
 
     private void CreateQuestPanel()
@@ -127,10 +163,12 @@ public sealed partial class DesktopRoundControls
                 hint = "Sync: align the knob and lever";
                 break;
             case "DEFUSE":
-                hint = "Defuse: pull the correct wire";
+                // 密室版：拔線表在門後的房間 2。
+                hint = EscapeRoom.IsActive ? "Defuse: enter Room 02, read the wire table" : "Defuse: pull the correct wire";
                 break;
             case "UNLOCK":
-                hint = server.IsUnlockLeverPulled ? "Exit lever pulled" : "Pull the exit lever down";
+                hint = server.IsUnlockLeverPulled ? "Exit lever pulled"
+                    : EscapeRoom.IsActive ? "Cage open: pull the exit lever down" : "Pull the exit lever down";
                 break;
             default:
                 hint = "Key box open: turn the key ON";
@@ -150,8 +188,10 @@ public sealed partial class DesktopRoundControls
         RectTransform statusRect = questStatus.rectTransform;
         if (hud)
         {
-            questPanelRect.localPosition = HudPanelPosition;
-            questPanelRect.localScale = Vector3.one * HudPanelScale;
+            questNominalPosition = HudPanelPosition;
+            questNominalScale = Vector3.one * HudPanelScale;
+            questPanelRect.localPosition = questNominalPosition;
+            questPanelRect.localScale = questNominalScale;
             questBackground.color = new Color(0.025f, 0.045f, 0.075f, 0.8f);
             questStatus.textWrappingMode = TextWrappingModes.NoWrap;
             statusRect.anchoredPosition = Vector2.zero;
@@ -163,8 +203,10 @@ public sealed partial class DesktopRoundControls
         }
         else
         {
-            questPanelRect.localPosition = FullPanelPosition;
-            questPanelRect.localScale = Vector3.one * FullPanelScale;
+            questNominalPosition = FullPanelPosition;
+            questNominalScale = Vector3.one * FullPanelScale;
+            questPanelRect.localPosition = questNominalPosition;
+            questPanelRect.localScale = questNominalScale;
             questPanelRect.sizeDelta = FullPanelSize;
             questBackground.color = new Color(0.025f, 0.045f, 0.075f, 0.96f);
             questStatus.textWrappingMode = TextWrappingModes.Normal;
