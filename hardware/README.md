@@ -274,3 +274,27 @@ Mega 到手前，可以用 [arduino/wokwi](../arduino/wokwi/README.md) 在模擬
 | 底板＋電子托盤 | [底板](images/base-tray.jpg) |
 
 ![組裝完成的炸彈盒：② 地圖、③ 按鈕、④ 同步鎖、① 主面板、⑤ 鑰匙盒](images/overview.jpg)
+
+### 製作過程（11/19–12/14）
+
+先在麵包板上一個模組一個模組做（每一步都接樹莓派測過），11/29 決定改成模組化炸彈盒，12/3 印測試片試孔徑，面板印好後再組到井字格底板。日期是照照片內容（LCD 上的序號、拉桿目標等）對照開發紀錄推定的。
+
+| 日期 | 進度 | 照片 |
+|---|---|---|
+| 11/19 前後 | Mega 還沒借到，先在 Uno 上做 3 顆失誤燈和蜂鳴器 | [01](images/progress/01-uno-strike-leds-buzzer.jpg) |
+| 11/20 | 換成 Mega 2560，接上 LCD（`SERIAL 4827`） | [02](images/progress/02-mega-lcd.jpg) |
+| 11/20 | TM1637 到貨，倒數和 LCD 一起測（`00:12`、`PULL ONE WIRE`） | [03](images/progress/03-mega-tm1637-lcd.jpg) |
+| 11/21–22 | 點矩陣＋方向鈕（先用麵包板按鍵代替 22 mm 按鈕） | [04](images/progress/04-matrix-dpad.jpg) |
+| 11/23 | 跟樹莓派端到端：點矩陣畫出隨機地圖，LCD `FIND THE CLUES` | [05](images/progress/05-matrix-random-map.jpg) |
+| 11/23 | 紅色大按鈕＋RGB LED（序號 6386，長按亮黃燈） | [06](images/progress/06-big-button-rgb.jpg) |
+| 約 11/26 | 同步鎖的旋鈕和 SG90 接上同一塊麵包板 | [07](images/progress/07-breadboard-sync-lock.jpg) |
+| 11/27 | 同步鎖端到端，LCD `LEVER TARGET 6` | [08](images/progress/08-sync-lock-lever-target.jpg) |
+| 11/29 | 全部模組接上 Mega 跑整局；決定改成模組化炸彈盒 | — |
+| 12/3 | 測試片試孔徑（紅色大按鈕、5111 電玩按鈕），結果見 [enclosure/README.md](enclosure/README.md) 的「孔徑補償」 | [09](images/progress/09-test-coupon.jpg) |
+| 12/11 | 01–03 盤到，面板陸續裝好：④ 同步鎖第一次裝上（還沒畫刻度）；其他面板的正反面見上面「實物照片」 | [10](images/progress/10-panel-4-first-fit.jpg) |
+| 12/11 | ① 主面板和電子托盤（Pi、Mega）第一次跟 ④⑤ 擺在一起，之後先架在紙板底座上錄 demo | [11](images/progress/11-panel-1-tray.jpg) |
+| 12/14 | 04、05 盤（底板、連接片）到：4 塊井字格底板拼好，放上電子托盤 → 鎖上 M3 銅柱 | [底板](images/base-tray.jpg)、[12](images/progress/12-base-standoffs.jpg) |
+| 12/14 | 依序裝上 ② ③ → ④ → ⑤ → ①（LCD `PLUG IN RYGBW` 是 5 條線還沒插的提示） | [13](images/progress/13-base-panels-2-3.jpg)、[14](images/progress/14-base-panel-4.jpg)、[15](images/progress/15-base-keybox.jpg)、[16](images/progress/16-base-all-panels.jpg) |
+| 12/14 | 完成 | [俯視](images/overview.jpg) |
+
+![11/27 麵包板階段：Mega、點矩陣、方向鈕、大按鈕、同步鎖旋鈕和 SG90 都還接在麵包板上](images/progress/08-sync-lock-lever-target.jpg)
